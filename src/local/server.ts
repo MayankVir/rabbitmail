@@ -1,0 +1,198 @@
+/**
+ * Local dev server: the full API on http://localhost:3001 without AWS.
+ *  - Postgres: PGlite persisted in .rabbitmail/pgdata
+ *  - SES: simulated. Sends are "delivered" after a second; mail addressed to a local inbox
+ *    loops back through the real inbound pipeline, so agents can email each other.
+ *  - POST /local/inbound simulates mail from the outside world.
+ */
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { migrate, pgDriver, serialized } from "../lib/db";
+import { MemoryBlob, MemoryBus, MemoryDns, MemoryLimiter, MemoryMailer, MemoryWs } from "../lib/memory";
+import { NodeDns, S3Blob, SesMailer } from "../lib/aws";
+import { configFromEnv, type Services } from "../lib/services";
+import { loadEnvFile } from "../lib/envFile";
+import { postgresDb } from "../lib/postgres";
+import { buildRouter } from "../api/routes";
+import { fanoutEvent, processDueDeliveries } from "../domain/webhooks";
+import { handleSesEvent } from "../domain/sesEvents";
+import { processInbound } from "../inbound/process";
+import { buildMime } from "../domain/mime";
+import { createOrganization } from "../domain/orgs";
+import { ensureSharedDomain, checkPendingDomains } from "../domain/domains";
+import { sweepUnpublished } from "../domain/events";
+import { sendDueDrafts } from "../domain/drafts";
+import { snapshotUsage } from "../domain/metrics";
+import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
+
+loadEnvFile(join(process.cwd(), ".env"));
+
+const PORT = Number(process.env.PORT ?? 3001);
+const DIR = join(process.cwd(), ".rabbitmail");
+const ADMIN = process.env.RM_ADMIN_TOKEN ?? "local-admin-token";
+mkdirSync(DIR, { recursive: true });
+
+async function main() {
+  const useAws = Boolean(process.env.AWS_ACCESS_KEY_ID?.trim() && process.env.AWS_SECRET_ACCESS_KEY?.trim());
+  if (!useAws) {
+    process.env.RM_SHARED_DOMAIN ??= "agents.localhost.dev";
+    process.env.RM_CONFIG_SET_DEFAULT ??= "local-default";
+    process.env.RM_CONFIG_SET_TRACKED ??= "local-tracked";
+  }
+  process.env.RM_ALLOW_HTTP_WEBHOOKS ??= "true";
+  const config = configFromEnv();
+  process.env.AWS_REGION ??= config.region;
+  const databaseUrl = process.env.RM_DATABASE_URL?.trim();
+  const db = databaseUrl
+    ? postgresDb(databaseUrl)
+    : serialized(pgDriver(new PGlite(join(DIR, "pgdata")) as any));
+  const migDir = join(process.cwd(), "db", "migrations");
+  await migrate(db, readdirSync(migDir).filter((f) => f.endsWith(".sql")).map((f) => ({ name: f, sql: readFileSync(join(migDir, f), "utf8") })));
+
+  const mailer = useAws
+    ? new SesMailer({
+        region: config.region,
+        accountId: process.env.RM_ACCOUNT_ID ?? "",
+        configSets: [config.configSetDefault, config.configSetTracked].filter(Boolean) as string[],
+        sharedDomain: config.sharedDomain || undefined,
+      })
+    : new MemoryMailer();
+  const blob = process.env.RM_BUCKET?.trim() ? new S3Blob(process.env.RM_BUCKET.trim()) : new MemoryBlob();
+  const bus = new MemoryBus();
+  const dns = useAws ? new NodeDns() : new MemoryDns();
+  const s: Services = {
+    config,
+    db,
+    blob,
+    mailer,
+    bus,
+    limiter: new MemoryLimiter(),
+    dns,
+    ws: new MemoryWs(),
+    fetch: globalThis.fetch,
+    now: () => new Date(),
+    log: (level, msg, data) => {
+      if (level !== "info" || msg !== "request") console.log(`[${level}] ${msg}`, data ? JSON.stringify(data) : "");
+    },
+  };
+  bus.onPublish = async (evs) => {
+    for (const e of evs) await fanoutEvent(s, e.id).catch((err) => console.error("fanout", err));
+  };
+
+  if (blob instanceof MemoryBlob) {
+    const blobFile = join(DIR, "blobs.json");
+    if (existsSync(blobFile)) {
+      for (const [k, v] of Object.entries(JSON.parse(readFileSync(blobFile, "utf8")) as Record<string, string>)) blob.objects.set(k, Buffer.from(v, "base64"));
+    }
+    const persistBlobs = () =>
+      writeFileSync(blobFile, JSON.stringify(Object.fromEntries([...blob.objects].map(([k, v]) => [k, v.toString("base64")]))));
+    const origPut = blob.put.bind(blob);
+    blob.put = async (k, b, ct) => {
+      await origPut(k, b, ct);
+      persistBlobs();
+    };
+  }
+
+  if (mailer instanceof MemoryMailer) {
+    const origSend = mailer.sendRaw.bind(mailer);
+    mailer.sendRaw = async (input) => {
+      const out = await origSend(input);
+      setTimeout(async () => {
+        const recipients = [...input.to, ...input.cc, ...input.bcc];
+        await handleSesEvent(s, {
+          eventType: "Delivery",
+          mail: { messageId: out.sesMessageId, tags: Object.fromEntries(Object.entries(input.tags).map(([k, v]) => [k, [v]])) },
+          delivery: { timestamp: new Date().toISOString(), recipients },
+        }).catch((e) => console.error("delivery sim", e));
+        const local = recipients.filter((r) => r.endsWith(`@${config.sharedDomain}`));
+        if (local.length) {
+          const raw = Buffer.from(
+            input.raw.toString("utf8").replace(/^Message-ID: .*$/im, `Message-ID: <${out.sesMessageId}@${config.sesMessageIdDomain}>`),
+          );
+          await inbound(raw, local);
+        }
+      }, 1000);
+      return out;
+    };
+  }
+
+  const inbound = async (raw: Buffer, recipients: string[]) => {
+    const sesId = `local${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
+    await blob.put(`inbound/${sesId}`, raw);
+    return processInbound(s, {
+      sesMessageId: sesId,
+      recipients,
+      rawKey: `inbound/${sesId}`,
+      verdicts: { spam: "PASS", virus: "PASS", spf: "PASS", dkim: "PASS", dmarc: "PASS" },
+    });
+  };
+
+  if (mailer instanceof MemoryMailer && dns instanceof MemoryDns) {
+    await ensureSharedDomain(s).catch(() => undefined);
+    mailer.identities.set(config.sharedDomain, { selector: "rm1", mailFrom: `mail.${config.sharedDomain}`, verified: true });
+    dns.mx.set(config.sharedDomain, [{ exchange: `inbound-smtp.${config.region}.amazonaws.com`, priority: 10 }]);
+    await checkPendingDomains(s);
+  } else if (config.sharedDomain) {
+    await ensureSharedDomain(s).catch((e) => console.error("shared domain", e));
+    await checkPendingDomains(s).catch((e) => console.error("domain check", e));
+  }
+  const stateFile = join(DIR, "local.json");
+  let state: { api_key?: string; organization_id?: string } = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
+  if (!state.api_key) {
+    const r = await createOrganization(s, { name: "Local Dev", plan: "startup" });
+    state = { api_key: r.api_key, organization_id: r.organization.organization_id };
+    writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  }
+
+  setInterval(async () => {
+    await sweepUnpublished(s).catch(() => undefined);
+    await processDueDeliveries(s).catch(() => undefined);
+    await sendDueDrafts(s).catch(() => undefined);
+    if (useAws) {
+      await checkPendingDomains(s).catch((e) => console.error("domain check", e));
+      await evaluateActiveOrgs(s).catch((e) => console.error("reputation", e));
+      await evaluateActiveDomains(s).catch((e) => console.error("domain reputation", e));
+    }
+  }, 60_000);
+  setInterval(() => snapshotUsage(s).catch(() => undefined), 10 * 60_000);
+
+  const router = buildRouter();
+  createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const body = chunks.length ? Buffer.concat(chunks).toString("utf8") : undefined;
+    const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : v]));
+
+    if (url.pathname === "/local/inbound" && req.method === "POST") {
+      try {
+        const b = JSON.parse(body ?? "{}");
+        const { raw } = await buildMime({
+          from: b.from ?? "someone@example.com", to: [].concat(b.to), cc: [], bcc: [], replyTo: [], subject: b.subject ?? "(no subject)",
+          text: b.text, html: b.html, inReplyTo: b.in_reply_to, references: b.in_reply_to ? [b.in_reply_to] : [], messageIdDomain: "example.com",
+        });
+        const r = await inbound(raw, [].concat(b.to));
+        res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" }).end(JSON.stringify(r));
+      } catch (e: any) {
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ message: String(e?.message ?? e) }));
+      }
+      return;
+    }
+    const out = await router.handle(s, { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), headers, body }, ADMIN);
+    res.writeHead(out.status, out.headers).end(out.body);
+  }).listen(PORT, () => {
+    console.log(`\nRabbitMail API  http://localhost:${PORT}`);
+    console.log(`Database        ${databaseUrl ? "Supabase (RM_DATABASE_URL)" : "local"}`);
+    console.log(`SES             ${useAws ? `real (${config.region})` : "simulated"}`);
+    console.log(`Shared domain   ${config.sharedDomain}`);
+    console.log(`API key         ${state.api_key}`);
+    console.log(`Admin token     ${ADMIN}\n`);
+  });
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
