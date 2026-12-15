@@ -7,6 +7,7 @@ services:
     runtime: node
     region: singapore
     plan: starter
+    rootDir: server
     healthCheckPath: /health
     buildCommand: npm install
     startCommand: npm start
@@ -25,10 +26,10 @@ services:
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: RM_BUCKET
-        sync: false
+        value: rabbitmail-inbound-568307822425
       - key: RM_SHARED_DOMAIN
         sync: false
       - key: RM_CONFIG_SET_DEFAULT
-        sync: false
+        value: rabbitmail
       - key: RM_CONFIG_SET_TRACKED
-        sync: false
+        value: rabbitmail-tracked

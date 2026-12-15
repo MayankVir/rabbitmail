@@ -1,0 +1,219 @@
+export interface Organization {
+  organization_id: string;
+  name: string;
+  plan: string;
+  limits: { dailySend: number | null; monthlySend: number | null; inboxes: number | null; domains: number | null; pods: number | null; apiRps: number };
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  inbox_count: number;
+  domain_count: number;
+  pod_count: number;
+  created_at: string;
+}
+
+export interface Inbox {
+  inbox_id: string;
+  email: string;
+  pod_id: string | null;
+  display_name: string | null;
+  client_id: string | null;
+  suspended_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Attachment {
+  attachment_id: string;
+  filename: string | null;
+  content_type: string | null;
+  size: number;
+  inline: boolean;
+  content_id: string | null;
+}
+
+export interface Message {
+  message_id: string;
+  rfc_message_id: string;
+  inbox_id: string;
+  thread_id: string;
+  pod_id: string | null;
+  direction: "inbound" | "outbound";
+  labels: string[];
+  status: string;
+  delivery_status: string | null;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc?: string[];
+  reply_to: string[];
+  subject: string | null;
+  preview: string | null;
+  text?: string | null;
+  html?: string | null;
+  extracted_text?: string | null;
+  extracted_html?: string | null;
+  attachments?: Attachment[];
+  has_attachments: boolean;
+  size: number;
+  opened_at: string | null;
+  authentication_results?: Record<string, string>;
+  timestamp: string;
+  created_at: string;
+}
+
+export interface Thread {
+  thread_id: string;
+  inbox_id: string;
+  pod_id: string | null;
+  labels: string[];
+  subject: string | null;
+  preview: string | null;
+  senders: string[];
+  recipients: string[];
+  message_count: number;
+  size: number;
+  has_attachments: boolean;
+  last_message_id: string | null;
+  timestamp: string;
+  created_at: string;
+  messages?: Message[];
+}
+
+export interface DnsRecord {
+  purpose: string;
+  type: string;
+  name: string;
+  value: string;
+  priority?: number;
+  status: string;
+}
+
+export interface Domain {
+  domain_id: string;
+  domain: string;
+  pod_id: string | null;
+  status: string;
+  inbound_enabled: boolean;
+  feedback_enabled: boolean;
+  failure_reason: string | null;
+  reputation?: { status: string; level: number; suspended_at: string | null; suspended_reason: string | null };
+  records: DnsRecord[];
+  verified_at: string | null;
+  created_at: string;
+}
+
+export interface Webhook {
+  webhook_id: string;
+  url: string;
+  event_types: string[];
+  pod_ids: string[];
+  inbox_ids: string[];
+  enabled: boolean;
+  secret: string;
+  client_id: string | null;
+  disabled_reason: string | null;
+  created_at: string;
+}
+
+export interface ApiKey {
+  api_key_id: string;
+  name: string;
+  email: string | null;
+  prefix: string;
+  pod_id: string | null;
+  inbox_id: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  api_key?: string;
+}
+
+export interface ActivityEvent {
+  event_id: string;
+  event_type: string;
+  count: number;
+  created_at: string;
+  summary: string;
+}
+
+export interface WebhookDelivery {
+  delivery_id: string;
+  webhook_id: string;
+  url: string;
+  event_id: string | null;
+  event_type: string | null;
+  status: string;
+  attempt: number;
+  last_status_code: number | null;
+  last_error: string | null;
+  updated_at: string;
+}
+
+export interface Pod {
+  pod_id: string;
+  name: string | null;
+  client_id: string | null;
+  suspended_at: string | null;
+  created_at: string;
+}
+
+export interface ListEntry {
+  entry_id: string;
+  direction: "send" | "receive";
+  type: "allow" | "block";
+  entry: string;
+  pod_id: string | null;
+  inbox_id: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface Suppression {
+  address: string;
+  reason: string;
+  detail: string | null;
+  created_at: string;
+}
+
+export interface Draft {
+  draft_id: string;
+  inbox_id: string;
+  to: string[];
+  cc: string[];
+  subject: string | null;
+  text: string | null;
+  html: string | null;
+  preview: string;
+  labels: string[];
+  send_at: string | null;
+  send_status: string | null;
+  send_error: string | null;
+  updated_at: string;
+}
+
+export type Series<T> = Record<string, T[]>;
+export interface Bucket {
+  timestamp: string;
+  count: number;
+}
+export interface RatePoint {
+  timestamp: string;
+  sent: number;
+  rate: number | null;
+}
+export interface UsagePoint {
+  timestamp: string;
+  value: number;
+}
+
+export const WEBHOOK_EVENT_TYPES = [
+  "message.received",
+  "message.sent",
+  "message.delivered",
+  "message.bounced",
+  "message.complained",
+  "message.rejected",
+  "message.opened",
+  "domain.verified",
+  "domain.reputation_alert",
+  "domain.suspended",
+] as const;

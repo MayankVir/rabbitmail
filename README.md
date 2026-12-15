@@ -37,11 +37,11 @@ EventBridge, DynamoDB (rate limits, WebSocket connections), SES, Secrets Manager
 ## Run locally
 
 ```bash
-npm install
-npm test                 # 39 tests: unit + full mail loop on in-process Postgres
+cd server && npm install
+npm test                 # unit + full mail loop on in-process Postgres
 npm run dev              # API on http://localhost:3001, prints an API key
 
-cd web && npm install
+cd ../web && npm install
 npx next dev -p 3100     # console on http://localhost:3100
 ```
 

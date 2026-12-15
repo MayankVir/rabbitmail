@@ -1,0 +1,171 @@
+"use client";
+
+import { useState } from "react";
+import { CheckIcon, CopyIcon, Loader2Icon } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { cn } from "@/lib/utils";
+import { ApiError } from "@/lib/api";
+
+export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+      <div className="min-w-0 space-y-1">
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        {description ? <p className="max-w-2xl text-sm text-muted-foreground">{description}</p> : null}
+      </div>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+    </div>
+  );
+}
+
+export function CopyButton({ value, label = "Copy", className }: { value: string; label?: string; className?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          className={cn("text-muted-foreground hover:text-foreground", className)}
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(value);
+              setDone(true);
+              setTimeout(() => setDone(false), 1500);
+            } catch {
+              toast.error("Copy failed. Select the text and copy it manually.");
+            }
+          }}
+        >
+          {done ? <CheckIcon className="text-brand" /> : <CopyIcon />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{done ? "Copied" : label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+const STATUS_STYLES: Record<string, string> = {
+  verified: "border-success/30 bg-success/10 text-success",
+  delivered: "border-success/30 bg-success/10 text-success",
+  sent: "border-info/30 bg-info/10 text-info",
+  enabled: "border-success/30 bg-success/10 text-success",
+  received: "border-info/30 bg-info/10 text-info",
+  opened: "border-success/30 bg-success/10 text-success",
+  pending: "border-warning/30 bg-warning/10 text-warning",
+  verifying: "border-warning/30 bg-warning/10 text-warning",
+  scheduled: "border-warning/30 bg-warning/10 text-warning",
+  delayed: "border-warning/30 bg-warning/10 text-warning",
+  unread: "border-brand/30 bg-brand/10 text-brand",
+  suspended: "border-destructive/30 bg-destructive/10 text-destructive",
+  failed: "border-destructive/30 bg-destructive/10 text-destructive",
+  bounced: "border-destructive/30 bg-destructive/10 text-destructive",
+  complained: "border-destructive/30 bg-destructive/10 text-destructive",
+  rejected: "border-destructive/30 bg-destructive/10 text-destructive",
+  disabled: "border-destructive/30 bg-destructive/10 text-destructive",
+  spam: "border-destructive/30 bg-destructive/10 text-destructive",
+  suspended: "border-destructive/30 bg-destructive/10 text-destructive",
+  unauthenticated: "border-warning/30 bg-warning/10 text-warning",
+};
+
+export function StatusBadge({ status, className }: { status: string; className?: string }) {
+  return (
+    <Badge variant="outline" className={cn("font-mono text-[11px] font-medium lowercase", STATUS_STYLES[status] ?? "text-muted-foreground", className)}>
+      {status}
+    </Badge>
+  );
+}
+
+export function EmptyState({ icon, title, description, action }: { icon: React.ReactNode; title: string; description: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 py-14 text-center">
+      <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-5">{icon}</div>
+      <div className="space-y-1">
+        <p className="font-medium">{title}</p>
+        <p className="max-w-sm text-sm text-muted-foreground">{description}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function ConfirmDelete({
+  title,
+  description,
+  onConfirm,
+  trigger,
+  confirmLabel = "Delete",
+}: {
+  title: string;
+  description: string;
+  onConfirm: () => Promise<void>;
+  trigger: React.ReactNode;
+  confirmLabel?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  return (
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-destructive text-white hover:bg-destructive/90"
+            disabled={busy}
+            onClick={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              try {
+                await onConfirm();
+                setOpen(false);
+              } catch (err) {
+                toastError(err);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? <Loader2Icon className="animate-spin" /> : null}
+            {confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+export function toastError(err: unknown) {
+  if (err instanceof ApiError) toast.error(err.message, { description: err.fix });
+  else toast.error(err instanceof Error ? err.message : String(err));
+}
+
+export function Mono({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <span className={cn("font-mono text-[12.5px]", className)}>{children}</span>;
+}
+
+export function ErrorNote({ error }: { error: unknown }) {
+  if (!error) return null;
+  const msg = error instanceof Error ? error.message : String(error);
+  return <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{msg}</p>;
+}
