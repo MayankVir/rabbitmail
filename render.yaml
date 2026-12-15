@@ -1,0 +1,34 @@
+# One always-on Node process. Supabase is the database; this file does not create Postgres.
+# Singapore is the closest Render region to SES in ap-south-1.
+# Fill every sync: false value in the Render dashboard when the blueprint is first created.
+services:
+  - type: web
+    name: rabbitmail-api
+    runtime: node
+    region: singapore
+    plan: starter
+    healthCheckPath: /health
+    buildCommand: npm install --include=dev
+    startCommand: npx tsx src/local/server.ts
+    envVars:
+      - key: AWS_REGION
+        value: ap-south-1
+      # Production webhooks must be https. The process defaults this to true when unset.
+      - key: RM_ALLOW_HTTP_WEBHOOKS
+        value: "false"
+      - key: RM_ADMIN_TOKEN
+        generateValue: true
+      - key: RM_DATABASE_URL
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: RM_BUCKET
+        sync: false
+      - key: RM_SHARED_DOMAIN
+        sync: false
+      - key: RM_CONFIG_SET_DEFAULT
+        sync: false
+      - key: RM_CONFIG_SET_TRACKED
+        sync: false
