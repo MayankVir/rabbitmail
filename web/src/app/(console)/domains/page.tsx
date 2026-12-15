@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -28,7 +27,6 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
   const [domain, setDomain] = useState("");
-  const [inbound, setInbound] = useState(true);
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -44,7 +42,7 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
             e.preventDefault();
             setBusy(true);
             try {
-              await api("/v0/domains", { method: "POST", body: { domain: domain.trim(), inbound_enabled: inbound } });
+              await api("/v0/domains", { method: "POST", body: { domain: domain.trim(), inbound_enabled: true } });
               toast.success(`${domain} added. Publish its DNS records next.`);
               setOpen(false);
               setDomain("");
@@ -64,13 +62,9 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
             <Label htmlFor="domain">Domain</Label>
             <Input id="domain" value={domain} onChange={(e) => setDomain(e.target.value.toLowerCase())} placeholder="agents.yourcompany.com" required className="font-mono" />
           </div>
-          <label className="flex items-start gap-2 text-sm">
-            <Checkbox checked={inbound} onCheckedChange={(v) => setInbound(v === true)} className="mt-0.5" />
-            <span>
-              Receive mail on this domain
-              <span className="block text-xs text-muted-foreground">Turn off to send only, keeping your current mail provider for incoming mail.</span>
-            </span>
-          </label>
+          <p className="text-xs text-muted-foreground">
+            Replies need an MX record on the domain itself, pointing at Amazon's inbound server. That record is listed on the domain and sent by Publish DNS.
+          </p>
           <DialogFooter>
             <Button type="submit" disabled={busy}>
               {busy ? <Loader2Icon className="animate-spin" /> : null}

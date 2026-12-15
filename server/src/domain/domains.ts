@@ -76,10 +76,9 @@ function recordStatus(s: string | null | undefined) {
 }
 
 export function domainRecords(region: string, d: DomainRow) {
-  const recs: Record<string, unknown>[] = [];
-  if (d.inbound_enabled) {
-    recs.push({ purpose: "receiving", type: "MX", name: d.name, value: inboundMxHost(region), priority: 10, status: recordStatus(d.mx_status) });
-  }
+  const recs: Record<string, unknown>[] = [
+    { purpose: "receiving", type: "MX", name: d.name, value: inboundMxHost(region), priority: 10, status: recordStatus(d.mx_status) },
+  ];
   recs.push(
     { purpose: "mail_from", type: "MX", name: d.mail_from_domain, value: feedbackMxHost(region), priority: 10, status: recordStatus(d.mail_from_status) },
     { purpose: "spf", type: "TXT", name: d.mail_from_domain, value: "v=spf1 include:amazonses.com -all", status: recordStatus(d.mail_from_status) },
@@ -362,12 +361,9 @@ export async function deleteDomainRow(s: Services, d: DomainRow) {
 /** Poll SES + DNS and move the domain through pending → verified / failed. */
 export async function checkDomain(s: Services, d: DomainRow): Promise<DomainRow> {
   const ses = await s.mailer.getDomainIdentity(d.name);
-  let mxStatus: string | null = null;
-  if (d.inbound_enabled) {
-    const mx = await s.dns.resolveMx(d.name);
-    const want = inboundMxHost(s.config.region);
-    mxStatus = mx.some((r) => r.exchange.toLowerCase().replace(/\.$/, "") === want) ? "VERIFIED" : "PENDING";
-  }
+  const mx = await s.dns.resolveMx(d.name);
+  const want = inboundMxHost(s.config.region);
+  const mxStatus = mx.some((r) => r.exchange.toLowerCase().replace(/\.$/, "") === want) ? "VERIFIED" : "PENDING";
   let status = "pending";
   let reason: string | null = null;
   if (!ses.exists) {
@@ -376,7 +372,7 @@ export async function checkDomain(s: Services, d: DomainRow): Promise<DomainRow>
   } else if (ses.dkimStatus === "FAILED") {
     status = "failed";
     reason = "dkim_failed";
-  } else if (ses.verifiedForSending && ses.dkimStatus === "SUCCESS" && (!d.inbound_enabled || mxStatus === "VERIFIED")) {
+  } else if (ses.verifiedForSending && ses.dkimStatus === "SUCCESS" && mxStatus === "VERIFIED") {
     status = "verified";
   } else if (ses.verifiedForSending || ses.dkimStatus === "SUCCESS") {
     status = "verifying";
