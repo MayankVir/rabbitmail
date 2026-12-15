@@ -169,10 +169,19 @@ async function sendAlertEmail(s: Services, d: DomainRepRow, subject: string, tex
       replyTo: [],
       subject,
       text,
+      configurationSet: s.config.configSetDefault,
       messageIdDomain: s.config.sharedDomain,
       date: s.now(),
     });
-    await s.mailer.sendRaw({ from, to: [to], cc: [], bcc: [], raw, tags: { rm_alert: "domain_reputation" } });
+    await s.mailer.sendRaw({
+      from,
+      to: [to],
+      cc: [],
+      bcc: [],
+      raw,
+      configurationSet: s.config.configSetDefault,
+      tags: { rm_alert: "domain_reputation" },
+    });
   } catch (e) {
     s.log("warn", "reputation alert email failed", { domain: d.name, error: String(e) });
   }

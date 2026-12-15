@@ -23,10 +23,30 @@ export interface SesEventDetail {
   deliveryDelay?: { timestamp: string; delayType: string; delayedRecipients: { emailAddress: string }[] };
 }
 
-/** Accepts the EventBridge envelope ({ detail }) or a bare SES event. */
+/** Configuration-set events use an object of string arrays. Identity notifications sometimes use {name, value} pairs. */
+function tagMap(tags: unknown): Record<string, string[]> | undefined {
+  if (!tags) return undefined;
+  if (!Array.isArray(tags)) return tags as Record<string, string[]>;
+  const out: Record<string, string[]> = {};
+  for (const t of tags) {
+    const name = t?.name ?? t?.Name;
+    const value = t?.value ?? t?.Value;
+    if (typeof name !== "string" || value == null) continue;
+    (out[name] ??= []).push(String(value));
+  }
+  return out;
+}
+
+/** Same recipients in a different order, or from a second notification path, must produce one event id. */
+function recipientKey(addresses: string[]): string {
+  return [...addresses].map((a) => a.toLowerCase()).sort().join(",");
+}
+
+/** Accepts a configuration-set event, an identity notification, or an EventBridge envelope ({ detail }). */
 export function unwrapSesEvent(body: any): SesEventDetail | null {
   const d = body?.detail ?? body;
-  if (!d?.eventType && d?.notificationType) d.eventType = d.notificationType; // SNS-style notifications
+  if (!d?.eventType && d?.notificationType) d.eventType = d.notificationType;
+  if (d?.mail) d.mail.tags = tagMap(d.mail.tags);
   return d?.eventType && d?.mail?.messageId ? d : null;
 }
 
@@ -62,7 +82,7 @@ export async function handleSesEvent(s: Services, d: SesEventDetail): Promise<st
         );
         await emit({
           ...common,
-          id: evId(x.recipients.join(",")),
+          id: evId(recipientKey(x.recipients)),
           event_type: "message.delivered",
           count: x.recipients.length,
           data: { delivery: { ...base, timestamp: x.timestamp, recipients: x.recipients } },
@@ -87,7 +107,7 @@ export async function handleSesEvent(s: Services, d: SesEventDetail): Promise<st
         }
         await emit({
           ...common,
-          id: evId(recipients.join(",")),
+          id: evId(recipientKey(recipients)),
           event_type: "message.bounced",
           count: recipients.length,
           data: {
@@ -119,7 +139,7 @@ export async function handleSesEvent(s: Services, d: SesEventDetail): Promise<st
         }
         await emit({
           ...common,
-          id: evId(recipients.join(",")),
+          id: evId(recipientKey(recipients)),
           event_type: "message.complained",
           count: recipients.length,
           data: { complaint: { ...base, timestamp: c.timestamp, type: c.complaintFeedbackType ?? null, recipients } },

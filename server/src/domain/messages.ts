@@ -514,6 +514,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
     ? uniqueRefs([...parent.references_ids, ...(parent.alt_message_id && parent.alt_message_id !== parent.rfc_message_id ? [parent.alt_message_id] : []), parent.rfc_message_id])
     : [];
   const domain = domainOf(inbox.address);
+  const configurationSet = out.trackOpens ? s.config.configSetTracked : s.config.configSetDefault;
   const { raw, messageId } = await buildMime({
     from: formatMailbox({ name: inbox.display_name ?? undefined, address: inbox.address }),
     to: out.to,
@@ -526,6 +527,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
     inReplyTo: parent?.rfc_message_id ?? null,
     references,
     headers: out.headers,
+    configurationSet,
     attachments: out.attachments,
     messageIdDomain: domain,
     date: s.now(),
@@ -588,7 +590,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
         cc: out.cc,
         bcc: out.bcc,
         raw,
-        configurationSet: out.trackOpens ? s.config.configSetTracked : s.config.configSetDefault,
+        configurationSet,
         tags,
         tenant: s.config.sesTenantsEnabled ? tenantName(inbox.org_id) : undefined,
       })

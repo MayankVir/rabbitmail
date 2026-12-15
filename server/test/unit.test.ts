@@ -87,6 +87,15 @@ describe("mime", () => {
     expect(s).not.toContain("secret@c.com");
     expect(s).not.toContain("evil@x.com");
   });
+  it("names the configuration set and ignores a caller override", async () => {
+    const { raw } = await buildMime({
+      from: "Bot <bot@a.com>", to: ["x@b.com"], cc: [], bcc: [], replyTo: [], subject: "hi", text: "t",
+      headers: { "X-SES-CONFIGURATION-SET": "other" }, configurationSet: "rabbitmail", messageIdDomain: "a.com",
+    });
+    const s = raw.toString().toLowerCase();
+    expect(s).toContain("x-ses-configuration-set: rabbitmail");
+    expect(s).not.toContain("x-ses-configuration-set: other");
+  });
   it("prefixes subjects once", () => {
     expect(replySubject("Re: hi")).toBe("Re: hi");
     expect(replySubject("hi")).toBe("Re: hi");
@@ -120,5 +129,11 @@ describe("SES payload parsing", () => {
   it("unwraps EventBridge SES events", () => {
     expect(unwrapSesEvent({ detail: { eventType: "Delivery", mail: { messageId: "m" } } })?.eventType).toBe("Delivery");
     expect(unwrapSesEvent({ foo: 1 })).toBeNull();
+    const identityBounce = unwrapSesEvent({
+      notificationType: "Bounce",
+      mail: { messageId: "m1", tags: [{ name: "rm_message", value: "abc" }] },
+    });
+    expect(identityBounce?.eventType).toBe("Bounce");
+    expect(identityBounce?.mail.tags?.rm_message).toEqual(["abc"]);
   });
 });

@@ -21,6 +21,8 @@ export interface MimeInput {
   inReplyTo?: string | null;
   references?: string[];
   headers?: Record<string, string>;
+  /** Named on the raw message so SES publishes delivery and bounce events for this send. */
+  configurationSet?: string;
   attachments?: OutgoingAttachment[];
   messageIdDomain: string;
   date?: Date;
@@ -63,7 +65,12 @@ export async function buildMime(input: MimeInput): Promise<{ raw: Buffer; messag
     inReplyTo: input.inReplyTo ?? undefined,
     references,
     date: input.date ?? new Date(),
-    headers: sanitizeHeaders(input.headers),
+    headers: {
+      ...sanitizeHeaders(input.headers),
+      ...(input.configurationSet && /^[A-Za-z0-9_-]{1,64}$/.test(input.configurationSet)
+        ? { "X-SES-CONFIGURATION-SET": input.configurationSet }
+        : {}),
+    },
     attachments: (input.attachments ?? []).map((a) => ({
       filename: a.filename,
       content: a.content,

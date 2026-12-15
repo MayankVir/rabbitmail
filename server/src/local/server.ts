@@ -40,6 +40,11 @@ async function main() {
     process.env.RM_SHARED_DOMAIN ??= "agents.localhost.dev";
     process.env.RM_CONFIG_SET_DEFAULT ??= "local-default";
     process.env.RM_CONFIG_SET_TRACKED ??= "local-tracked";
+  } else {
+    // Every real send has to name a configuration set. The identity default did not,
+    // and a send without one never publishes the bounce that the rate is counted from.
+    process.env.RM_CONFIG_SET_DEFAULT ??= "rabbitmail";
+    process.env.RM_CONFIG_SET_TRACKED ??= "rabbitmail-tracked";
   }
   process.env.RM_ALLOW_HTTP_WEBHOOKS ??= "true";
   const config = configFromEnv();

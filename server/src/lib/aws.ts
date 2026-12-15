@@ -11,6 +11,7 @@ import {
   CreateTenantCommand,
   CreateTenantResourceAssociationCommand,
 } from "@aws-sdk/client-sesv2";
+import { SESClient, SetIdentityNotificationTopicCommand, type NotificationType } from "@aws-sdk/client-ses";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
@@ -24,6 +25,10 @@ import {
 import { ApiGatewayManagementApiClient, PostToConnectionCommand } from "@aws-sdk/client-apigatewaymanagementapi";
 import { resolveMx } from "node:dns/promises";
 import type { Blob, Bus, Dns, EventRecord, Mailer, RateLimiter, SendRawInput, WsConnection, WsGateway } from "./services";
+
+/** Bounce, complaint and delivery for every identity, including sends that miss the configuration set. */
+const EVENTS_TOPIC = process.env.RM_SNS_EVENTS_TOPIC ?? "arn:aws:sns:ap-south-1:568307822425:rabbitmail-events";
+const IDENTITY_NOTIFICATIONS = ["Bounce", "Complaint", "Delivery"] as const satisfies readonly NotificationType[];
 
 export class S3Blob implements Blob {
   constructor(private bucket: string, private s3 = new S3Client({})) {}
@@ -62,8 +67,10 @@ export class SesMailer implements Mailer {
       accountId: string;
       configSets: string[];
       sharedDomain?: string;
+      eventsTopicArn?: string;
     },
     private ses = new SESv2Client({}),
+    private sesV1 = new SESClient({}),
   ) {}
 
   async sendRaw(input: SendRawInput) {
@@ -72,7 +79,7 @@ export class SesMailer implements Mailer {
         FromEmailAddress: input.from,
         Destination: { ToAddresses: input.to, CcAddresses: input.cc, BccAddresses: input.bcc },
         Content: { Raw: { Data: input.raw } },
-        ConfigurationSetName: input.configurationSet,
+        ...(input.configurationSet ? { ConfigurationSetName: input.configurationSet } : {}),
         EmailTags: Object.entries(input.tags).map(([Name, Value]) => ({ Name, Value })),
         TenantName: input.tenant,
       }),
@@ -104,6 +111,17 @@ export class SesMailer implements Mailer {
       }),
     );
     if (input.tenant) await this.associate(input.tenant, this.identityArn(input.domain));
+    await this.publishIdentityEvents(input.domain);
+  }
+
+  /** Publish bounce, complaint, and delivery for every message from this domain. */
+  private async publishIdentityEvents(domain: string) {
+    const topic = this.opts.eventsTopicArn ?? EVENTS_TOPIC;
+    for (const NotificationType of IDENTITY_NOTIFICATIONS) {
+      await this.sesV1.send(
+        new SetIdentityNotificationTopicCommand({ Identity: domain, NotificationType, SnsTopic: topic }),
+      );
+    }
   }
 
   async getDomainIdentity(domain: string) {
