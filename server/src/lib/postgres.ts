@@ -13,6 +13,13 @@ export function postgresDb(connectionString: string): Db {
       "RM_DATABASE_URL points at the Supabase transaction pooler (port 6543). Use the session pooler string (port 5432) from the Supabase Connect dialog.",
     );
   }
+  // db.<project>.supabase.co publishes only an IPv6 address. Render has no IPv6 route, so the
+  // connection fails with ENETUNREACH. The session pooler hostname is IPv4.
+  if (process.env.RENDER && url.hostname.startsWith("db.") && url.hostname.endsWith(".supabase.co")) {
+    throw new Error(
+      "RM_DATABASE_URL uses the Supabase direct host, which is IPv6-only. Render cannot reach it. In Supabase open Connect, choose Session pooler, and set RM_DATABASE_URL to that URI (host pooler.supabase.com, port 5432).",
+    );
+  }
   const supabase = url.hostname.endsWith("supabase.com") || url.hostname.endsWith("supabase.co");
   const pool = new pg.Pool({
     connectionString,

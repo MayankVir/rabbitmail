@@ -39,6 +39,7 @@ import { createEntry, deleteEntry, deleteSuppression, listEntries, listSuppressi
 import { listActivity, queryEvents, queryRates, queryUsage, resolveScope } from "../domain/metrics";
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
+import { handleSnsPost } from "../domain/sns";
 
 const listQuery = (q: Ctx["query"]): ListQuery => ({
   limit: qInt(q.limit, 20, 1, 100, "limit"),
@@ -116,6 +117,7 @@ export function buildRouter(): Router {
   const r = new Router();
 
   r.public("GET", "/health", async () => ({ ok: true }));
+  r.public("POST", "/", async (c) => handleSnsPost(c.s, c.json));
 
   /* ---------------- MCP server (JSON-RPC over HTTP, same API key) ---------------- */
   r.post("/mcp", mcpHandler(() => r));

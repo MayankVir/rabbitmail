@@ -80,7 +80,6 @@ const STATUS_STYLES: Record<string, string> = {
   rejected: "border-destructive/30 bg-destructive/10 text-destructive",
   disabled: "border-destructive/30 bg-destructive/10 text-destructive",
   spam: "border-destructive/30 bg-destructive/10 text-destructive",
-  suspended: "border-destructive/30 bg-destructive/10 text-destructive",
   unauthenticated: "border-warning/30 bg-warning/10 text-warning",
 };
 
