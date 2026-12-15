@@ -86,6 +86,7 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
 function DomainCard({ d, onChange }: { d: Domain; onChange: () => void }) {
   const api = useApi();
   const [checking, setChecking] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
@@ -101,6 +102,25 @@ function DomainCard({ d, onChange }: { d: Domain; onChange: () => void }) {
           </CardDescription>
         </div>
         <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={publishing}
+            onClick={async () => {
+              setPublishing(true);
+              try {
+                const r = await api<{ zone: string; count: number }>(`/v0/domains/${d.domain_id}/publish-dns`, { method: "POST" });
+                toast.success(`Published ${r.count} records to ${r.zone}. Verify in a minute.`);
+              } catch (err) {
+                toastError(err);
+              } finally {
+                setPublishing(false);
+              }
+            }}
+          >
+            {publishing ? <Loader2Icon className="animate-spin" /> : null}
+            Publish DNS
+          </Button>
           <Button
             variant="outline"
             size="sm"

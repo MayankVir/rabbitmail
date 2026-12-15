@@ -40,6 +40,7 @@ import { listActivity, queryEvents, queryRates, queryUsage, resolveScope } from 
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
 import { handleSnsPost } from "../domain/sns";
+import { publishDomainDns } from "../domain/spaceship";
 
 const listQuery = (q: Ctx["query"]): ListQuery => ({
   limit: qInt(q.limit, 20, 1, 100, "limit"),
@@ -179,6 +180,7 @@ export function buildRouter(): Router {
   r.get("/v0/domains/:id", async (c) => serializeDomain(c.s, await getDomainRow(c.s, c.auth, c.params.id)));
   r.delete("/v0/domains/:id", (c) => deleteDomain(c.s, c.auth, c.params.id));
   r.post("/v0/domains/:id/verify", (c) => verifyDomain(c.s, c.auth, c.params.id));
+  r.post("/v0/domains/:id/publish-dns", (c) => publishDomainDns(c.s, c.auth, c.params.id));
   r.get("/v0/domains/:id/zone-file", async (c) => ({
     status: 200,
     headers: { "content-type": "text/plain; charset=utf-8" },

@@ -33,3 +33,7 @@ services:
         value: rabbitmail
       - key: RM_CONFIG_SET_TRACKED
         value: rabbitmail-tracked
+      - key: SPACESHIP_API_KEY
+        sync: false
+      - key: SPACESHIP_API_SECRET
+        sync: false
