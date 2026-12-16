@@ -392,13 +392,18 @@ describe("custom domains", () => {
     const v = await h.call("GET", `/v0/domains/${d.body.domain_id}`, { key });
     expect(v.body.status).toBe("verified");
     expect(h.webhookCalls.some((c) => JSON.parse(c.body).event_type === "domain.verified")).toBe(true);
+    // A domain holds at most 5 inboxes, and it already has 5.
+    const sixth = await h.call("POST", "/v0/inboxes", { key, body: { username: "sales", domain: "acme.io" } });
+    expect(sixth.status).toBe(403);
+    expect(sixth.body.code).toBe("limit_exceeded");
+    // Free a slot, then a named inbox fits.
+    await h.call("DELETE", `/v0/inboxes/${d.body.inboxes[0].inbox_id}`, { key });
     const inbox = await h.call("POST", "/v0/inboxes", { key, body: { username: "sales", domain: "acme.io" } });
     expect(inbox.body.inbox_id).toBe("sales@acme.io");
 
     expect((await h.call("DELETE", `/v0/domains/${d.body.domain_id}`, { key })).body.code).toBe("domain_in_use");
-    // 5 inboxes were created with the domain, plus "sales"
     const onDomain = await h.call("GET", "/v0/inboxes?domain=acme.io&limit=100", { key });
-    expect(onDomain.body.count).toBe(6);
+    expect(onDomain.body.count).toBe(5);
     for (const i of onDomain.body.inboxes) await h.call("DELETE", `/v0/inboxes/${i.inbox_id}`, { key });
     expect((await h.call("DELETE", `/v0/domains/${d.body.domain_id}`, { key })).status).toBe(204);
     expect(h.mailer.identities.has("acme.io")).toBe(false);

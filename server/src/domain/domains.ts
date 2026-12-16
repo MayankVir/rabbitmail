@@ -12,12 +12,11 @@ import { isValidDomain, isValidLocalPart } from "../lib/addresses";
 import { parse, z } from "../lib/validate";
 import { planOf } from "./orgs";
 import { withEvents } from "./events";
-import { randomUsername, serializeInbox, type InboxRow } from "./inboxes";
+import { MAX_INBOXES_PER_DOMAIN, randomUsername, serializeInbox, type InboxRow } from "./inboxes";
 
 const DKIM_SELECTOR = "rm1";
 /** Inboxes created automatically on every submitted domain unless the caller says otherwise. */
 export const DEFAULT_INBOXES_PER_DOMAIN = 5;
-const MAX_INBOXES_PER_DOMAIN = 20;
 const MAX_BULK_DOMAINS = 50;
 
 const CreateDomain = z.object({

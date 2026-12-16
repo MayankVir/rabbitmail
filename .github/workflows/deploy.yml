@@ -48,7 +48,7 @@ jobs:
         id: push
         run: |
           OUT=$(aws lightsail push-container-image --service-name "$SERVICE" --label api \
-            --image rabbitmail-api:${{ github.sha }} 2>&1)
+            --image rabbitmail-api:${{ github.sha }} 2>&1) || { echo "$OUT"; exit 1; }
           echo "$OUT"
           IMAGE=$(echo "$OUT" | grep -o '":[^"]*"' | tail -1 | tr -d '"')
           test -n "$IMAGE"

@@ -5,6 +5,7 @@ import { GlobeIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon } from "luc
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,6 +28,8 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
   const [domain, setDomain] = useState("");
+  const [names, setNames] = useState("");
+  const [count, setCount] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -42,10 +45,23 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
             e.preventDefault();
             setBusy(true);
             try {
-              await api("/v0/domains", { method: "POST", body: { domain: domain.trim(), inbound_enabled: true } });
+              const usernames = [...new Set(names.split(/[\s,]+/).map((n) => n.trim().toLowerCase()).filter(Boolean))];
+              // Named inboxes only, unless a total is given: any extra inboxes get random names.
+              const total = count.trim() ? Number(count) : usernames.length || undefined;
+              await api("/v0/domains", {
+                method: "POST",
+                body: {
+                  domain: domain.trim(),
+                  inbound_enabled: true,
+                  ...(usernames.length ? { inbox_usernames: usernames } : {}),
+                  ...(total !== undefined ? { inbox_count: total } : {}),
+                },
+              });
               toast.success(`${domain} added. Publish its DNS records next.`);
               setOpen(false);
               setDomain("");
+              setNames("");
+              setCount("");
               onAdded();
             } catch (err) {
               toastError(err);
@@ -61,6 +77,16 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
           <div className="space-y-1.5">
             <Label htmlFor="domain">Domain</Label>
             <Input id="domain" value={domain} onChange={(e) => setDomain(e.target.value.toLowerCase())} placeholder="agents.yourcompany.com" required className="font-mono" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="names">Inbox names (optional)</Label>
+            <Textarea id="names" value={names} onChange={(e) => setNames(e.target.value)} placeholder={"hello\nsales\nsupport"} rows={3} className="font-mono" />
+            <p className="text-xs text-muted-foreground">One per line or comma separated. Each becomes name@your-domain.</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="count">Total inboxes (optional)</Label>
+            <Input id="count" type="number" min={0} max={5} value={count} onChange={(e) => setCount(e.target.value)} placeholder="Defaults to the number of names, or 5 if none" />
+            <p className="text-xs text-muted-foreground">Inboxes beyond your names get random names. Use 0 to create none.</p>
           </div>
           <p className="text-xs text-muted-foreground">
             Replies need an MX record on the domain itself, pointing at Amazon's inbound server. That record is listed on the domain and sent by Publish DNS.
