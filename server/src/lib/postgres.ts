@@ -3,6 +3,7 @@
  * string (port 5432) into RM_DATABASE_URL. The transaction pooler (port 6543) is rejected
  * because it cannot run the parameterized queries this app uses.
  */
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { pgDriver, type Db } from "./db";
 
@@ -27,7 +28,12 @@ export function postgresDb(connectionString: string): Db {
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 20_000,
     // Supabase's pooler certificate does not match what Node verifies by default.
-    ssl: supabase ? { rejectUnauthorized: false } : undefined,
+    // RDS: set RM_DB_CA_FILE to the RDS CA bundle and the server certificate is verified.
+    ssl: process.env.RM_DB_CA_FILE
+      ? { ca: readFileSync(process.env.RM_DB_CA_FILE, "utf8") }
+      : supabase
+        ? { rejectUnauthorized: false }
+        : undefined,
   });
   // A transaction must stay on one connection. The pool hands a fresh connection to each query,
   // so checkout a client for the duration of tx() and let pgDriver issue BEGIN/COMMIT on it.

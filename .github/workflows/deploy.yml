@@ -1,0 +1,69 @@
+name: Deploy API to Lightsail
+on:
+  push:
+    branches: [master]
+    paths: ["server/**", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+
+concurrency: deploy-api
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  SERVICE: rabbitmail-api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::568307822425:role/rabbitmail-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install lightsailctl
+        run: |
+          sudo curl -fsSL "https://s3.us-west-2.amazonaws.com/lightsailctl/latest/linux-amd64/lightsailctl" -o /usr/local/bin/lightsailctl
+          sudo chmod +x /usr/local/bin/lightsailctl
+
+      - name: Build image
+        run: docker build --platform linux/amd64 -t rabbitmail-api:${{ github.sha }} .
+
+      - name: Push image
+        id: push
+        run: |
+          OUT=$(aws lightsail push-container-image --service-name "$SERVICE" --label api \
+            --image rabbitmail-api:${{ github.sha }} 2>&1)
+          echo "$OUT"
+          IMAGE=$(echo "$OUT" | grep -o '":[^"]*"' | tail -1 | tr -d '"')
+          test -n "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      # A new deployment replaces the whole config, so reuse the env vars from the live one.
+      # Secrets stay in Lightsail and never enter GitHub.
+      - name: Deploy
+        run: |
+          aws lightsail get-container-service-deployments --service-name "$SERVICE" \
+            --query 'deployments[0].containers.api.environment' --output json > env.json
+          jq -n --slurpfile env env.json --arg image "${{ steps.push.outputs.image }}" '{
+            containers: { api: { image: $image, ports: {"3001":"HTTP"}, environment: $env[0] } },
+            publicEndpoint: { containerName: "api", containerPort: 3001,
+              healthCheck: { path: "/health", intervalSeconds: 10, timeoutSeconds: 5,
+                             healthyThreshold: 2, unhealthyThreshold: 3, successCodes: "200" } } }' > deployment.json
+          aws lightsail create-container-service-deployment --service-name "$SERVICE" --cli-input-json file://deployment.json > /dev/null
+          rm -f env.json deployment.json

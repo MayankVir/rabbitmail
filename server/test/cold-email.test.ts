@@ -188,7 +188,7 @@ describe("per-domain reputation", () => {
       expect(sent).toHaveLength(e.level);
       const last = sent.at(-1)!;
       expect(last.to).toEqual(["kushal@example.test"]);
-      expect(last.from).toBe(`alerts@${h.s.config.sharedDomain}`);
+      expect(last.from).toBe("alerts@a.io");
       expect(last.raw.toString()).toContain(`Bounce rate warning for a.io: ${e.rate}`);
       expect((await h.call("GET", `/v0/domains/${a.domain_id}/reputation`, { key })).body).toMatchObject({ status: "warning", level: e.level });
     }

@@ -158,9 +158,9 @@ async function alertRecipient(s: Services, d: DomainRepRow): Promise<string | nu
 async function sendAlertEmail(s: Services, d: DomainRepRow, subject: string, text: string) {
   const to = await alertRecipient(s, d);
   if (!to) return s.log("warn", "reputation alert has no recipient", { domain: d.name });
-  if (!s.config.sharedDomain) return s.log("warn", "reputation alert not sent: no shared domain to send from", { domain: d.name });
   try {
-    const from = `alerts@${s.config.sharedDomain}`;
+    // Sent from the customer's own domain: it is already verified in SES, so we need no domain of our own.
+    const from = `alerts@${d.name}`;
     const { raw } = await buildMime({
       from: `RabbitMail Alerts <${from}>`,
       to: [to],
@@ -170,7 +170,7 @@ async function sendAlertEmail(s: Services, d: DomainRepRow, subject: string, tex
       subject,
       text,
       configurationSet: s.config.configSetDefault,
-      messageIdDomain: s.config.sharedDomain,
+      messageIdDomain: d.name,
       date: s.now(),
     });
     await s.mailer.sendRaw({
