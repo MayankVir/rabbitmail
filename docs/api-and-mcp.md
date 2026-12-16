@@ -1,0 +1,320 @@
+# RabbitMail API and MCP
+
+Base URL: `https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com`
+
+The API runs on AWS Lightsail with a PostgreSQL database on Amazon RDS, in `ap-south-1`. Mail is sent and received through Amazon SES. Every domain is your own: there is no shared domain, so every inbox is created on a domain you registered and verified.
+
+Every call except `GET /health` needs an API key. The key is shown once, when it is created. It looks like `rm_...`.
+
+## Headers
+
+| Header | Required | Value |
+|---|---|---|
+| `Authorization` | Yes | `Bearer rm_...` |
+| `Content-Type` | Yes, when there is a body | `application/json` |
+| `Idempotency-Key` | On sends, if you retry | A string you choose, max 255 characters |
+| `Accept` | No | `application/json` |
+
+`Authorization` may also be the raw key with no `Bearer ` prefix. Prefer the `Bearer` form.
+
+A send that is repeated with the same `Idempotency-Key` and the same body returns the first response and does not send again. The same key with a different body is rejected. The key is forgotten after 24 hours. A `429` or a `5xx` frees the key so the same request can be retried.
+
+When the server is over its request limit it responds `429` and sets `Retry-After` to a number of seconds. Wait that long, then send the same request again. Sends have their own per-second limit, set by your plan (see Limits). Over it, the API returns `429` with `code: "send_rate_exceeded"` and `Retry-After`, and nothing is sent or queued. Behind that, the Amazon SES account allows about 14 sends per second for all customers together. Above that, SES refuses the call and the API also returns `429`.
+
+## REST
+
+### Register a domain
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"domain":"outreach.example.com"}'
+```
+
+The response includes the new inboxes and the DNS records to publish. One of the records is the receive MX (`purpose: "receiving"`). Replies bounce until that record is live.
+
+#### Choose the inbox names
+
+By default five inboxes with random names are created (fewer, if your plan allows fewer per domain). Name them yourself with `inbox_usernames`, and set how many with `inbox_count`:
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"domain":"outreach.example.com","inbox_usernames":["hello","sales","support"]}'
+```
+
+| You send | You get |
+|---|---|
+| nothing | 5 inboxes with random names |
+| `inbox_usernames` only | exactly those inboxes, no random ones |
+| `inbox_usernames` and a larger `inbox_count` | your names, then random ones up to the count |
+| `inbox_count: 0` | no inboxes |
+
+A domain holds at most the **inboxes per domain** allowed by your plan (see Limits). `inbox_count` and `inbox_usernames` above it are rejected with `403 limit_exceeded`, and so is any later inbox beyond it (see Create an inbox). Names must be lowercase letters, digits, `.`, `_`, `-`, and cannot contain `+`. Duplicates in one request are rejected.
+
+`POST /v0/domains/bulk` takes `inbox_count` only, so bulk-registered domains always get random names. Add named inboxes afterwards.
+
+Publish those records, then check them:
+
+```bash
+curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains/DOMAIN_ID/publish-dns \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+
+curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains/DOMAIN_ID/verify \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+```
+
+`publish-dns` writes the records into the Spaceship zone. `verify` asks SES and DNS whether they are live. `status` becomes `verified` only after DKIM and the receive MX both succeed.
+
+### Create an inbox
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"jane","domain":"outreach.example.com","display_name":"Jane"}'
+```
+
+`domain` is required and must be one of your registered domains that is `verified` or `verifying`. `username` is random when omitted. If the domain already has the plan's maximum inboxes the call fails with `403` and `code: "limit_exceeded"`. Delete an inbox to free a slot. The plan limit on total inboxes still applies.
+
+### List inboxes
+
+```bash
+curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes?domain=outreach.example.com" \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+```
+
+Use the inbox email address, such as `jane@outreach.example.com`, as `inbox_id` in the calls below.
+
+### Send
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@outreach.example.com/messages/send \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: campaign-42-lead-18-step-1" \
+  -d '{
+    "to": ["ada@example.com"],
+    "subject": "Hello",
+    "text": "Plain text body"
+  }'
+```
+
+The response has `message_id` and `thread_id`. A follow-up in that thread:
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@outreach.example.com/messages/send \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: campaign-42-lead-18-step-2" \
+  -d '{
+    "to": ["ada@example.com"],
+    "thread_id": "THREAD_ID",
+    "text": "Following up"
+  }'
+```
+
+`thread_id` sets `In-Reply-To` and a `Re:` subject. One request sends one message, to at most 50 recipients. There is no bulk-send endpoint.
+
+### Read replies
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/threads/THREAD_ID \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+```
+
+List threads for one inbox:
+
+```bash
+curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@outreach.example.com/threads" \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+```
+
+Replies also arrive as `message.received` if a webhook is registered:
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/webhooks \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://your-app.example/hooks/rabbitmail","event_types":["message.received","message.bounced","message.complained"]}'
+```
+
+The webhook URL must be HTTPS.
+
+### Reputation
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains/DOMAIN_ID/reputation \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+```
+
+Permanent bounces on a domain are warned at 3%, 3.5%, 4%, and 4.5%. Sending from that domain stops at 5%. Receiving continues.
+
+Each warning is an email sent through SES **from `alerts@` on the domain that crossed the threshold**, for example `alerts@outreach.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
+
+## MCP
+
+MCP is `POST /mcp`. It is stateless JSON-RPC 2.0. There is no session. Use the same `Authorization` header as the REST API. Each tool runs the matching REST route, so limits and idempotency are the same.
+
+Point an MCP client at:
+
+```json
+{
+  "mcpServers": {
+    "rabbitmail": {
+      "url": "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp",
+      "headers": {
+        "Authorization": "Bearer rm_..."
+      }
+    }
+  }
+}
+```
+
+### Initialize
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "kushal", "version": "1.0.0" } }
+  }'
+```
+
+Accepted protocol versions: `2025-06-18`, `2025-03-26`, `2024-11-05`. An unknown version falls back to `2025-06-18`.
+
+### List tools
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+### Call a tool
+
+`add_domain` takes `inbox_usernames` and `inbox_count` as described above. `add_domains_bulk` takes `inbox_count` only. `create_inbox` needs `domain`. `publish-dns` has no MCP tool, so call the REST route.
+
+Path arguments (`inbox_id`, `domain_id`, `thread_id`, `message_id`) fill the URL. Other arguments are the JSON body for `POST`, or the query string for `GET` and `DELETE`.
+
+`idempotency_key` is not sent as a body field. The server copies it to the `Idempotency-Key` header of the underlying REST call.
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "tools/call",
+    "params": {
+      "name": "send_message",
+      "arguments": {
+        "inbox_id": "jane@outreach.example.com",
+        "to": ["ada@example.com"],
+        "subject": "Hello",
+        "text": "Plain text body",
+        "idempotency_key": "campaign-42-lead-18-step-1"
+      }
+    }
+  }'
+```
+
+A successful tool result is:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [{ "type": "text", "text": "{ ...JSON from the REST call... }" }]
+  }
+}
+```
+
+An API error is still a JSON-RPC result, with `isError: true`. The text is the REST error JSON (`code`, `message`). A broken JSON-RPC request is a JSON-RPC `error` (`-32700` parse, `-32600` invalid, `-32601` unknown method, `-32602` bad tool arguments).
+
+### Tools
+
+| Tool | REST |
+|---|---|
+| `add_domain` | `POST /v0/domains` |
+| `add_domains_bulk` | `POST /v0/domains/bulk` |
+| `list_domains` | `GET /v0/domains` |
+| `get_domain` | `GET /v0/domains/{domain_id}` |
+| `verify_domain` | `POST /v0/domains/{domain_id}/verify` |
+| `get_domain_reputation` | `GET /v0/domains/{domain_id}/reputation` |
+| `delete_domain` | `DELETE /v0/domains/{domain_id}` |
+| `list_inboxes` | `GET /v0/inboxes` |
+| `get_inbox` | `GET /v0/inboxes/{inbox_id}` |
+| `create_inbox` | `POST /v0/inboxes` |
+| `delete_inbox` | `DELETE /v0/inboxes/{inbox_id}` |
+| `send_message` | `POST /v0/inboxes/{inbox_id}/messages/send` |
+| `reply_to_message` | `POST /v0/inboxes/{inbox_id}/messages/{message_id}/reply` |
+| `list_messages` | `GET /v0/inboxes/{inbox_id}/messages` |
+| `get_message` | `GET /v0/inboxes/{inbox_id}/messages/{message_id}` |
+| `list_threads` | `GET /v0/threads` |
+| `get_thread` | `GET /v0/threads/{thread_id}` |
+| `create_api_key` | `POST /v0/api-keys` |
+| `list_api_keys` | `GET /v0/api-keys` |
+| `rotate_api_key` | `POST /v0/api-keys/{api_key_id}/rotate` |
+| `delete_api_key` | `DELETE /v0/api-keys/{api_key_id}` |
+| `create_webhook` | `POST /v0/webhooks` |
+| `list_webhooks` | `GET /v0/webhooks` |
+| `delete_webhook` | `DELETE /v0/webhooks/{webhook_id}` |
+| `get_rates` | `GET /v0/metrics/rates` |
+| `list_suppressions` | `GET /v0/suppressions` |
+| `create_pod` | `POST /v0/pods` |
+| `list_pods` | `GET /v0/pods` |
+
+`list_api_keys` returns the key id and prefix, never the secret. `rotate_api_key` returns a new secret once and the old secret stops working immediately.
+
+## Limits
+
+Every organization is on a plan, and each plan has these limits. Where a limit is blank, there is none. You can read your own on `GET /v0/organizations` under `limits`.
+
+| Limit | Meaning | Error when exceeded |
+|---|---|---|
+| `dailySend` | Emails in a rolling 24 hours | `403 send_limit_exceeded` |
+| `monthlySend` | Emails in a calendar month | `403 send_limit_exceeded` |
+| `sendPerSecond` | Emails per second | `429 send_rate_exceeded` |
+| `domains` | Custom domains | `403 limit_exceeded` |
+| `inboxes` | Inboxes across all domains | `403 limit_exceeded` |
+| `inboxesPerDomain` | Inboxes on one domain | `403 limit_exceeded` |
+| `pods` | Pods | `403 limit_exceeded` |
+| `apiRps` | API requests per second | `429 rate_limited` |
+
+Out of the box the `enterprise` plan allows 40,000 emails a day, 10 emails a second, 100 domains and 50 inboxes per domain. The other plans are lower. These are our own limits, set below the Amazon SES account quotas, which are shared by everyone.
+
+The platform operator changes them in the console under **Configuration**, or with the admin token (this is not available to organization API keys):
+
+```bash
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/admin/limits \
+  -H "Authorization: Bearer $RM_ADMIN_TOKEN"
+
+curl -sS -X PATCH https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/admin/limits \
+  -H "Authorization: Bearer $RM_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"plans":{"enterprise":{"dailySend":40000,"sendPerSecond":10,"domains":100,"inboxesPerDomain":50}}}'
+```
+
+`PATCH` takes only the fields you send. `null` means no limit. Changes apply at once and are stored in the `plan_limits` table. Lowering a limit never deletes anything that exists already. It only blocks new ones.
+
+## Errors
+
+| HTTP | Meaning |
+|---|---|
+| `401` | Missing or unknown API key |
+| `403` | Not allowed, such as `limit_exceeded` (a plan limit, such as inboxes per domain or domains), `send_limit_exceeded` (daily or monthly sends), `domain_not_verified`, or a suspended account |
+| `404` | The id is not in this key's scope |
+| `409` | Conflict, such as a domain that already exists, or an idempotency key still in progress |
+| `422` | The body is invalid, or the idempotency key was reused for a different request |
+| `429` | Slow down: `rate_limited` (API requests per second) or `send_rate_exceeded` (emails per second). Read `Retry-After` |
+| `500` | The server failed. Retry the same `Idempotency-Key` |

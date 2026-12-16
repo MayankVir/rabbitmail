@@ -157,6 +157,7 @@ export class Router {
       return { status: res.status, headers, body: JSON.stringify(res.body) };
     } catch (e: any) {
       if (e instanceof ApiError) {
+        if (e.status === 429 && typeof e.extra?.retry_after_sec === "number") headers["retry-after"] = String(e.extra.retry_after_sec);
         return { status: e.status, headers, body: JSON.stringify(e.toJSON()) };
       }
       s.log("error", "unhandled error", { method: req.method, path: req.path, error: String(e?.stack ?? e) });

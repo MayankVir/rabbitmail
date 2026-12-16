@@ -58,8 +58,8 @@ export const TOOLS: ToolDef[] = [
     path: "/v0/domains",
     properties: {
       domain: str("Domain name, e.g. outreach.example.com"),
-      inbox_count: int("Inboxes to create on the domain (default 5, max 20)"),
-      inbox_usernames: strList("Local parts for the new inboxes; remaining ones get random names"),
+      inbox_count: int("Inboxes to create on the domain (default 5, capped by your plan's inboxes-per-domain limit)"),
+      inbox_usernames: strList("Local parts for the new inboxes (within your plan's per-domain limit); remaining ones up to inbox_count get random names"),
       pod_id: str("Pod (client) that owns the domain and its inboxes"),
     },
     required: ["domain"],
@@ -71,7 +71,7 @@ export const TOOLS: ToolDef[] = [
     path: "/v0/domains/bulk",
     properties: {
       domains: strList("Domain names"),
-      inbox_count: int("Inboxes to create per domain (default 5, max 20)"),
+      inbox_count: int("Inboxes to create per domain (default 5, capped by your plan's inboxes-per-domain limit)"),
       pod_id: str("Pod (client) that owns the domains and their inboxes"),
     },
     required: ["domains"],

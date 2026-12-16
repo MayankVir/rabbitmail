@@ -3,7 +3,7 @@ import type { Db } from "../lib/db";
 import type { Services } from "../lib/services";
 import type { Auth } from "./auth";
 import type { InboxRow } from "./inboxes";
-import { forbidden } from "../lib/errors";
+import { ApiError, forbidden } from "../lib/errors";
 import { domainOf } from "../lib/addresses";
 import { describeSuspension } from "./auth";
 import { planOf } from "./orgs";
@@ -100,6 +100,17 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
       throw forbidden("send_limit_exceeded", `Monthly send limit of ${plan.monthlySend} emails reached`, "Upgrade your plan.", {
         limit: plan.monthlySend,
         used: usage!.month,
+      });
+    }
+  }
+
+  // Last, so a message that is refused above does not use up the rate.
+  if (plan.sendPerSecond !== null) {
+    const rl = await s.limiter.hit(`send:${a.orgId}`, plan.sendPerSecond, 1);
+    if (!rl.allowed) {
+      throw new ApiError(429, "send_rate_exceeded", `Send rate of ${plan.sendPerSecond} emails/second exceeded`, "Wait for Retry-After seconds, then send again.", {
+        limit: plan.sendPerSecond,
+        retry_after_sec: rl.retryAfterSec,
       });
     }
   }

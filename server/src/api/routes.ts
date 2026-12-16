@@ -2,6 +2,7 @@
 import { Router, type Ctx } from "./router";
 import { qBool, qDate, qInt, qList, qOptBool } from "../lib/validate";
 import { badRequest, notFound } from "../lib/errors";
+import { listLimits, updateLimits } from "../domain/limits";
 import { getOrganization, createOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
 import { createApiKey, deleteApiKey, listApiKeys, rotateApiKey } from "../domain/apiKeys";
 import { createPod, deletePod, getPod, listPods } from "../domain/pods";
@@ -143,6 +144,9 @@ export function buildRouter(): Router {
     body: await createApiKey(c.s, await authForOrg(c.s, c.params.org), c.json ?? { name: "admin-issued" }),
   }));
   r.admin("POST", "/admin/shared-domain", async (c) => ensureSharedDomain(c.s));
+  // Plan limits are platform settings, so they are admin-token only. An org key must never change its own limits.
+  r.admin("GET", "/admin/limits", async (c) => listLimits(c.s));
+  r.admin("PATCH", "/admin/limits", async (c) => updateLimits(c.s, c.json));
 
   /* ---------------- organization & keys ---------------- */
   r.get("/v0/organizations", (c) => getOrganization(c.s, c.auth));

@@ -16,6 +16,7 @@ import {
   MenuIcon,
   MoonIcon,
   RabbitIcon,
+  SettingsIcon,
   ShieldBanIcon,
   SunIcon,
   TriangleAlertIcon,
@@ -40,6 +41,7 @@ const NAV = [
   { href: "/webhooks", label: "Webhooks", icon: WebhookIcon },
   { href: "/lists", label: "Lists & suppressions", icon: ShieldBanIcon },
   { href: "/pods", label: "Pods", icon: BoxesIcon },
+  { href: "/configuration", label: "Configuration", icon: SettingsIcon },
 ];
 
 function Brand() {

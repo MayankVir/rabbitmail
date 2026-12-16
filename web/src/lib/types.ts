@@ -1,8 +1,25 @@
+/** null means no limit. */
+export interface PlanLimitValues {
+  dailySend: number | null;
+  monthlySend: number | null;
+  sendPerSecond: number | null;
+  inboxes: number | null;
+  inboxesPerDomain: number | null;
+  domains: number | null;
+  pods: number | null;
+  apiRps: number;
+}
+
+export interface PlanLimits extends PlanLimitValues {
+  plan: string;
+  updated_at: string | null;
+}
+
 export interface Organization {
   organization_id: string;
   name: string;
   plan: string;
-  limits: { dailySend: number | null; monthlySend: number | null; inboxes: number | null; domains: number | null; pods: number | null; apiRps: number };
+  limits: PlanLimitValues;
   suspended_at: string | null;
   suspended_reason: string | null;
   inbox_count: number;

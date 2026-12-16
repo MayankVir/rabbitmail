@@ -85,10 +85,15 @@ export interface WsGateway {
   post(connectionId: string, data: unknown): Promise<boolean>;
 }
 
+/** null means unlimited. These are soft limits enforced by our code, below the SES account quotas. */
 export interface Plan {
   dailySend: number | null;
   monthlySend: number | null;
+  /** Emails per second, per organization. */
+  sendPerSecond: number | null;
   inboxes: number | null;
+  /** Inboxes on any single domain. */
+  inboxesPerDomain: number | null;
   domains: number | null;
   pods: number | null;
   apiRps: number;
@@ -142,11 +147,12 @@ export interface Services {
   log(level: "info" | "warn" | "error", msg: string, data?: Record<string, unknown>): void;
 }
 
+/** First-start defaults. After that the plan_limits table is the source of truth (see domain/limits.ts). */
 export const DEFAULT_PLANS: Record<string, Plan> = {
-  free: { dailySend: 100, monthlySend: 3000, inboxes: 3, domains: 1, pods: 1, apiRps: 20 },
-  developer: { dailySend: 1000, monthlySend: 10000, inboxes: 10, domains: 10, pods: 10, apiRps: 50 },
-  startup: { dailySend: 15000, monthlySend: 150000, inboxes: 150, domains: 150, pods: 150, apiRps: 200 },
-  enterprise: { dailySend: null, monthlySend: null, inboxes: null, domains: null, pods: null, apiRps: 1000 },
+  free: { dailySend: 100, monthlySend: 3000, sendPerSecond: null, inboxes: 3, inboxesPerDomain: 5, domains: 1, pods: 1, apiRps: 20 },
+  developer: { dailySend: 1000, monthlySend: 10000, sendPerSecond: null, inboxes: 10, inboxesPerDomain: 5, domains: 10, pods: 10, apiRps: 50 },
+  startup: { dailySend: 15000, monthlySend: 150000, sendPerSecond: null, inboxes: 150, inboxesPerDomain: 5, domains: 150, pods: 150, apiRps: 200 },
+  enterprise: { dailySend: 40000, monthlySend: null, sendPerSecond: 10, inboxes: null, inboxesPerDomain: 50, domains: 100, pods: null, apiRps: 1000 },
 };
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
@@ -160,7 +166,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     sesMessageIdDomain:
       env.RM_SES_MESSAGE_ID_DOMAIN ?? (region === "us-east-1" ? "email.amazonses.com" : `${region}.amazonses.com`),
     sesTenantsEnabled: env.RM_SES_TENANTS === "true",
-    plans: DEFAULT_PLANS,
+    plans: structuredClone(DEFAULT_PLANS),
     reputation: {
       windowHours: Number(env.RM_REP_WINDOW_HOURS ?? 24),
       bounce: { minSent: Number(env.RM_REP_BOUNCE_MIN_SENT ?? 100), rate: Number(env.RM_REP_BOUNCE_RATE ?? 0.04) },

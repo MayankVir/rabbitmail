@@ -7,9 +7,6 @@ import { isValidLocalPart } from "../lib/addresses";
 import { clientId, parse, z } from "../lib/validate";
 import { planOf } from "./orgs";
 
-/** Hard cap on inboxes per domain, enforced at registration and on every later create. */
-export const MAX_INBOXES_PER_DOMAIN = 5;
-
 export interface InboxRow {
   id: string;
   address: string;
@@ -102,9 +99,12 @@ export async function createInbox(s: Services, a: Auth, body: unknown, podIdFrom
     if (d.status !== "verified" && d.status !== "verifying") {
       throw forbidden("domain_not_verified", `${domain} is not verified yet`, "Publish the DNS records, then call POST /v0/domains/{id}/verify.");
     }
-    const used = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE domain_id = $1::uuid", [d.id]);
-    if (used!.n >= MAX_INBOXES_PER_DOMAIN) {
-      throw forbidden("limit_exceeded", `A domain can have at most ${MAX_INBOXES_PER_DOMAIN} inboxes`, `${domain} already has ${used!.n}. Delete one or use another domain.`);
+    const perDomain = planOf(s, a.org.plan).inboxesPerDomain;
+    if (perDomain !== null) {
+      const used = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE domain_id = $1::uuid", [d.id]);
+      if (used!.n >= perDomain) {
+        throw forbidden("limit_exceeded", `Your plan allows ${perDomain} inboxes per domain`, `${domain} already has ${used!.n}. Delete one or use another domain.`);
+      }
     }
     domainId = d.id;
   }

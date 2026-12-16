@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfirmDelete, CopyButton, EmptyState, PageHeader, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
-import type { Domain } from "@/lib/types";
+import type { Domain, Organization } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
 
 const PURPOSE: Record<string, string> = {
@@ -26,6 +26,8 @@ const PURPOSE: Record<string, string> = {
 
 function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
   const api = useApi();
+  const { data: org } = useApiData<Organization>("/v0/organizations");
+  const perDomain = org?.limits.inboxesPerDomain ?? undefined;
   const [open, setOpen] = useState(false);
   const [domain, setDomain] = useState("");
   const [names, setNames] = useState("");
@@ -85,8 +87,8 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="count">Total inboxes (optional)</Label>
-            <Input id="count" type="number" min={0} max={5} value={count} onChange={(e) => setCount(e.target.value)} placeholder="Defaults to the number of names, or 5 if none" />
-            <p className="text-xs text-muted-foreground">Inboxes beyond your names get random names. Use 0 to create none.</p>
+            <Input id="count" type="number" min={0} max={perDomain} value={count} onChange={(e) => setCount(e.target.value)} placeholder="Defaults to the number of names, or 5 if none" />
+            <p className="text-xs text-muted-foreground">Inboxes beyond your names get random names. Use 0 to create none.{perDomain !== undefined ? ` Your plan allows up to ${perDomain} per domain.` : ""}</p>
           </div>
           <p className="text-xs text-muted-foreground">
             Replies need an MX record on the domain itself, pointing at Amazon's inbound server. That record is listed on the domain and sent by Publish DNS.

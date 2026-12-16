@@ -25,6 +25,7 @@ import { ensureSharedDomain, checkPendingDomains } from "../domain/domains";
 import { sweepUnpublished } from "../domain/events";
 import { sendDueDrafts } from "../domain/drafts";
 import { snapshotUsage } from "../domain/metrics";
+import { loadPlanLimits } from "../domain/limits";
 import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
 
 loadEnvFile(join(process.cwd(), ".env"));
@@ -82,6 +83,7 @@ async function main() {
       if (level !== "info" || msg !== "request") console.log(`[${level}] ${msg}`, data ? JSON.stringify(data) : "");
     },
   };
+  await loadPlanLimits(s);
   bus.onPublish = async (evs) => {
     for (const e of evs) await fanoutEvent(s, e.id).catch((err) => console.error("fanout", err));
   };

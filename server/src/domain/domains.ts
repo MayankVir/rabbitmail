@@ -12,11 +12,13 @@ import { isValidDomain, isValidLocalPart } from "../lib/addresses";
 import { parse, z } from "../lib/validate";
 import { planOf } from "./orgs";
 import { withEvents } from "./events";
-import { MAX_INBOXES_PER_DOMAIN, randomUsername, serializeInbox, type InboxRow } from "./inboxes";
+import { randomUsername, serializeInbox, type InboxRow } from "./inboxes";
 
 const DKIM_SELECTOR = "rm1";
 /** Inboxes created automatically on every submitted domain unless the caller says otherwise. */
 export const DEFAULT_INBOXES_PER_DOMAIN = 5;
+/** Request-shape ceiling only. The real per-domain cap is the plan's inboxesPerDomain, checked below. */
+const INBOX_INPUT_CEILING = 1000;
 const MAX_BULK_DOMAINS = 50;
 
 const CreateDomain = z.object({
@@ -25,15 +27,15 @@ const CreateDomain = z.object({
   inbound_enabled: z.boolean().optional(),
   pod_id: z.string().optional(),
   /** How many inboxes to create on the domain (default 5). */
-  inbox_count: z.number().int().min(0).max(MAX_INBOXES_PER_DOMAIN).optional(),
+  inbox_count: z.number().int().min(0).max(INBOX_INPUT_CEILING).optional(),
   /** Local parts for the new inboxes; any remaining inboxes get random names. */
-  inbox_usernames: z.array(z.string().min(1).max(64)).max(MAX_INBOXES_PER_DOMAIN).optional(),
+  inbox_usernames: z.array(z.string().min(1).max(64)).max(INBOX_INPUT_CEILING).optional(),
 });
 
 const CreateDomainsBulk = z.object({
   domains: z.array(z.string().min(3).max(253)).min(1).max(MAX_BULK_DOMAINS),
   pod_id: z.string().optional(),
-  inbox_count: z.number().int().min(0).max(MAX_INBOXES_PER_DOMAIN).optional(),
+  inbox_count: z.number().int().min(0).max(INBOX_INPUT_CEILING).optional(),
   feedback_enabled: z.boolean().optional(),
   inbound_enabled: z.boolean().optional(),
 });
@@ -219,7 +221,13 @@ async function createDomainFromInput(s: Services, a: Auth, input: CreateDomainIn
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM domains WHERE org_id = $1::uuid", [a.orgId]);
     if (c!.n >= plan.domains) throw forbidden("limit_exceeded", `Your plan allows ${plan.domains} custom domains`, "Upgrade your plan.");
   }
-  const inboxCount = Math.max(input.inbox_count ?? DEFAULT_INBOXES_PER_DOMAIN, input.inbox_usernames?.length ?? 0);
+  const perDomain = plan.inboxesPerDomain;
+  // Unnamed default: 5 inboxes, or fewer if the plan allows fewer per domain.
+  const defaultCount = perDomain === null ? DEFAULT_INBOXES_PER_DOMAIN : Math.min(DEFAULT_INBOXES_PER_DOMAIN, perDomain);
+  const inboxCount = Math.max(input.inbox_count ?? defaultCount, input.inbox_usernames?.length ?? 0);
+  if (perDomain !== null && inboxCount > perDomain) {
+    throw forbidden("limit_exceeded", `Your plan allows ${perDomain} inboxes per domain`, "Pass a smaller inbox_count or fewer inbox_usernames.");
+  }
   if (plan.inboxes !== null && inboxCount > 0) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = $1::uuid", [a.orgId]);
     if (c!.n + inboxCount > plan.inboxes) {
