@@ -16,7 +16,7 @@ import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, Pager, StatusB
 import { useAllInboxes, useApi, useApiData } from "@/components/session";
 import type { Domain, Inbox, Pod } from "@/lib/types";
 import { enc } from "@/lib/api";
-import { timeAgo } from "@/lib/format";
+import { dateTime, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const SHARED = "__shared__";
@@ -143,9 +143,18 @@ function LastSent({ i }: { i: Inbox }) {
       <div className="min-w-0">
         <p className="truncate text-[13px]">{i.last_sent_subject || "(no subject)"}</p>
         <p className="truncate text-xs text-muted-foreground">
+          <time dateTime={i.last_sent_at} title={dateTime(i.last_sent_at)}>
+            {dateTime(i.last_sent_at)}
+          </time>
+          {" · "}
           {timeAgo(i.last_sent_at)}
-          {i.last_sent_to?.length ? ` · to ${i.last_sent_to[0]}${i.last_sent_to.length > 1 ? ` +${i.last_sent_to.length - 1}` : ""}` : ""}
         </p>
+        {i.last_sent_to?.length ? (
+          <p className="truncate text-xs text-muted-foreground">
+            to {i.last_sent_to[0]}
+            {i.last_sent_to.length > 1 ? ` +${i.last_sent_to.length - 1}` : ""}
+          </p>
+        ) : null}
       </div>
     </div>
   );
