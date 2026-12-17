@@ -91,7 +91,7 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
             <p className="text-xs text-muted-foreground">Inboxes beyond your names get random names. Use 0 to create none.{perDomain !== undefined ? ` Your plan allows up to ${perDomain} per domain.` : ""}</p>
           </div>
           <p className="text-xs text-muted-foreground">
-            Replies need an MX record on the domain itself, pointing at Amazon's inbound server. That record is listed on the domain and sent by Publish DNS.
+            Replies need an MX record on the domain itself, pointing at Amazon&apos;s inbound server. That record is listed on the domain and sent by Publish DNS.
           </p>
           <DialogFooter>
             <Button type="submit" disabled={busy}>

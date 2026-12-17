@@ -30,6 +30,7 @@ export function serializeThread(t: any) {
     size: Number(t.size_bytes),
     has_attachments: t.has_attachments,
     last_message_id: t.last_message_id,
+    ...(t.last_direction !== undefined ? { last_direction: t.last_direction } : {}),
     timestamp: t.last_message_at,
     created_at: t.created_at,
   };
@@ -40,6 +41,8 @@ export interface ThreadFilters {
   domain?: string;
   domain_id?: string;
   inbox_id?: string;
+  /** Several inbox addresses at once: threads from all of them, merged by last activity. */
+  inbox_ids?: string[];
   pod_id?: string;
   /** true = only threads that received at least one inbound message (i.e. a reply). */
   replied?: boolean;
@@ -74,6 +77,12 @@ export async function listThreads(
       where.push(`t.pod_id = $${params.length}::uuid`);
     }
   }
+  if (filters.inbox_ids?.length) {
+    // Each address goes through findInbox so keys scoped to a pod or inbox cannot reach outside their scope.
+    const rows = await Promise.all([...new Set(filters.inbox_ids)].map((k) => findInbox(s, a, k)));
+    params.push(rows.map((r) => r.id));
+    where.push(`t.inbox_id = ANY($${params.length}::uuid[])`);
+  }
   if (filters.domain) {
     params.push(filters.domain.toLowerCase());
     where.push(`split_part(i.address, '@', 2) = $${params.length}`);
@@ -96,7 +105,8 @@ export async function listThreads(
   params.push(q.limit + 1);
   const dir = q.ascending ? "ASC" : "DESC";
   const rows = await s.db.query<any>(
-    `SELECT t.*, i.address AS inbox_address FROM threads t JOIN inboxes i ON i.id = t.inbox_id
+    `SELECT t.*, i.address AS inbox_address, lm.direction AS last_direction
+       FROM threads t JOIN inboxes i ON i.id = t.inbox_id LEFT JOIN messages lm ON lm.id = t.last_message_id
       WHERE ${where.join(" AND ")} ORDER BY t.last_message_at ${dir}, t.id ${dir} LIMIT $${params.length}::int`,
     params as any,
   );

@@ -37,6 +37,11 @@ export interface Inbox {
   suspended_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Only on list responses. */
+  last_sent_at?: string | null;
+  last_sent_subject?: string | null;
+  last_sent_to?: string[];
+  last_received_at?: string | null;
 }
 
 export interface Attachment {
@@ -91,6 +96,8 @@ export interface Thread {
   size: number;
   has_attachments: boolean;
   last_message_id: string | null;
+  /** Direction of the newest message; only on list responses. */
+  last_direction?: "inbound" | "outbound" | null;
   timestamp: string;
   created_at: string;
   messages?: Message[];

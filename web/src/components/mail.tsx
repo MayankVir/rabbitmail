@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeftIcon, CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,9 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { StatusBadge, toastError } from "@/components/common";
-import { useApi } from "@/components/session";
-import type { Message } from "@/lib/types";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDelete, StatusBadge, toastError } from "@/components/common";
+import { useApi, useApiData } from "@/components/session";
+import type { Message, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
 import { bytes, dateTime, initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -290,5 +291,65 @@ export function ComposeDialog({ inbox, onDone }: { inbox: string; onDone: () => 
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** One thread with every message and a reply box. `inbox` is the address the thread lives in. */
+export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: string; threadId: string; onBack: () => void; onDeleted: () => void }) {
+  const api = useApi();
+  const { data: t, mutate, error } = useApiData<Thread>(`/v0/inboxes/${enc(inbox)}/threads/${threadId}`, { refreshInterval: 10_000 });
+
+  // Opening a thread marks its unread messages read.
+  useEffect(() => {
+    const unread = t?.messages?.filter((m) => m.labels.includes("unread")) ?? [];
+    if (!unread.length) return;
+    Promise.all(unread.map((m) => api(`/v0/inboxes/${enc(inbox)}/messages/${m.message_id}`, { method: "PATCH", body: { remove_labels: ["unread"] } })))
+      .then(() => mutate())
+      .catch(() => undefined);
+  }, [t, api, inbox, mutate]);
+
+  if (error) return <p className="text-sm text-destructive">{error.message}</p>;
+  if (!t) return <Skeleton className="h-64 w-full" />;
+  const last = t.messages?.at(-1);
+  const lastInbound = [...(t.messages ?? [])].reverse().find((m) => m.direction === "inbound") ?? last;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-2">
+          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back to threads">
+            <ArrowLeftIcon />
+          </Button>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold break-words">{t.subject || "(no subject)"}</h2>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {t.labels.filter((l) => l !== "unread").map((l) => (
+                <StatusBadge key={l} status={l} />
+              ))}
+            </div>
+          </div>
+        </div>
+        <ConfirmDelete
+          title="Delete this thread?"
+          description="Every message in the thread and its attachments are deleted permanently."
+          onConfirm={async () => {
+            await api(`/v0/inboxes/${enc(inbox)}/threads/${threadId}`, { method: "DELETE" });
+            toast.success("Thread deleted");
+            onDeleted();
+          }}
+          trigger={
+            <Button variant="ghost" size="icon-sm" aria-label="Delete thread" className="text-muted-foreground hover:text-destructive">
+              <Trash2Icon />
+            </Button>
+          }
+        />
+      </div>
+      <div className="space-y-3">
+        {t.messages?.map((m) => (
+          <MessageCard key={m.message_id} m={m} inbox={inbox} />
+        ))}
+      </div>
+      {lastInbound ? <ReplyBox inbox={inbox} message={lastInbound} onSent={() => mutate()} /> : null}
+    </div>
   );
 }

@@ -79,6 +79,7 @@ const threadFilters = (q: Ctx["query"]) => ({
   domain: q.domain || undefined,
   domain_id: q.domain_id || undefined,
   inbox_id: q.inbox_id || undefined,
+  inbox_ids: qList(q.inbox_ids).slice(0, 100),
   pod_id: q.pod_id || undefined,
   replied: qOptBool(q.replied),
 });

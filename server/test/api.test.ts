@@ -86,6 +86,40 @@ describe("inboxes", () => {
     const patched = await h.call("PATCH", `/v0/inboxes/${encodeURIComponent(one.inboxId)}`, { key: one.key, body: { display_name: "Helpdesk" } });
     expect(patched.body.display_name).toBe("Helpdesk");
   });
+
+  it("shows last sent / received on the list and merges threads across several inboxes", async () => {
+    const { key, inboxId: a } = await setup();
+    const b = (await h.call("POST", "/v0/inboxes", { key, body: { username: "sales" } })).body.inbox_id as string;
+    const c = (await h.call("POST", "/v0/inboxes", { key, body: { username: "quiet" } })).body.inbox_id as string;
+
+    const idle = await h.call("GET", "/v0/inboxes", { key });
+    expect(idle.body.inboxes[0]).toMatchObject({ last_sent_at: null, last_received_at: null, last_sent_to: [] });
+
+    await h.call("POST", `/v0/inboxes/${a}/messages/send`, { key, body: { to: ["x@example.com"], subject: "from a", text: "1" } });
+    h.advance(60_000);
+    const sentB = await h.call("POST", `/v0/inboxes/${b}/messages/send`, { key, body: { to: ["y@example.com"], subject: "from b", text: "2" } });
+    h.advance(60_000);
+    await h.inbound(await h.composeInbound({ from: "z@example.com", to: [b], subject: "hello b", text: "3" }), [b]);
+
+    const list = (await h.call("GET", "/v0/inboxes", { key })).body.inboxes as any[];
+    const byAddr = Object.fromEntries(list.map((i) => [i.inbox_id, i]));
+    expect(byAddr[a]).toMatchObject({ last_sent_subject: "from a", last_sent_to: ["x@example.com"], last_received_at: null });
+    expect(byAddr[b]).toMatchObject({ last_sent_subject: "from b" });
+    expect(byAddr[b].last_received_at).toBeTruthy();
+    expect(byAddr[c].last_sent_at).toBeNull();
+
+    // Two inboxes merged, newest activity first; the quiet inbox is excluded.
+    const merged = await h.call("GET", `/v0/threads?inbox_ids=${encodeURIComponent(a)},${encodeURIComponent(b)}`, { key });
+    expect(merged.body.threads.map((t: any) => t.subject)).toEqual(["hello b", "from b", "from a"]);
+    expect(merged.body.threads.map((t: any) => t.last_direction)).toEqual(["inbound", "outbound", "outbound"]);
+    const only = await h.call("GET", `/v0/threads?inbox_ids=${encodeURIComponent(c)}`, { key });
+    expect(only.body.threads).toEqual([]);
+    expect(sentB.status).toBe(200);
+
+    // Addresses outside the caller's scope are rejected rather than silently ignored.
+    const other = await h.newOrg("Other");
+    expect((await h.call("GET", `/v0/threads?inbox_ids=${encodeURIComponent(a)}`, { key: other.key })).status).toBe(404);
+  });
 });
 
 describe("the mail loop: send → SES → reply → thread", () => {

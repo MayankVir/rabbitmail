@@ -132,6 +132,16 @@ curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
+List threads from several inboxes merged into one list, newest activity first (comma-separated, up to 100;
+an address outside the key's scope returns 404). Each thread carries `last_direction` (`inbound` or `outbound`):
+
+```bash
+curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/threads?inbox_ids=jane@outreach.example.com,sam@outreach.example.com&limit=50" \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY"
+```
+
+`GET /v0/inboxes` also returns `last_sent_at`, `last_sent_subject`, `last_sent_to` and `last_received_at` for each inbox.
+
 Replies also arrive as `message.received` if a webhook is registered:
 
 ```bash

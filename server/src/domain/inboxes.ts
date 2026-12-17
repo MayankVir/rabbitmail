@@ -31,13 +31,29 @@ const CreateInbox = z.object({
 
 const UpdateInbox = z.object({ display_name: z.string().max(200).nullable() });
 
-export function serializeInbox(i: InboxRow & { domain_status?: string | null }) {
+/** Mail activity joined onto list responses so a console can show "last sent" without N+1 calls. */
+export interface InboxActivity {
+  last_sent_at?: string | null;
+  last_sent_subject?: string | null;
+  last_sent_to?: string[] | null;
+  last_received_at?: string | null;
+}
+
+export function serializeInbox(i: InboxRow & InboxActivity & { domain_status?: string | null }) {
   return {
     inbox_id: i.address,
     email: i.address,
     domain: i.address.slice(i.address.lastIndexOf("@") + 1),
     // Only present on list responses, where the domain is joined in.
     ...(i.domain_status !== undefined ? { dns_verified: i.domain_status === "verified", domain_status: i.domain_status } : {}),
+    ...(i.last_sent_at !== undefined
+      ? {
+          last_sent_at: i.last_sent_at,
+          last_sent_subject: i.last_sent_subject ?? null,
+          last_sent_to: i.last_sent_to ?? [],
+          last_received_at: i.last_received_at ?? null,
+        }
+      : {}),
     pod_id: i.pod_id,
     display_name: i.display_name,
     client_id: i.client_id,
@@ -178,9 +194,21 @@ export async function listInboxes(s: Services, a: Auth, q: InboxFilters) {
   }
   params.push(cur?.t ?? null, cur?.id ?? null, q.limit + 1);
   const n = params.length;
-  const rows = await s.db.query<InboxRow & { domain_status: string | null }>(
-    `SELECT i.*, d.status AS domain_status
+  const rows = await s.db.query<InboxRow & InboxActivity & { domain_status: string | null }>(
+    `SELECT i.*, d.status AS domain_status,
+            ls.created_at AS last_sent_at, ls.subject AS last_sent_subject, ls.to_addrs AS last_sent_to,
+            lr.created_at AS last_received_at
        FROM inboxes i LEFT JOIN domains d ON d.name = split_part(i.address, '@', 2)
+       LEFT JOIN LATERAL (
+         SELECT m.created_at, m.subject, m.to_addrs FROM messages m
+          WHERE m.inbox_id = i.id AND m.direction = 'outbound'
+          ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+       ) ls ON true
+       LEFT JOIN LATERAL (
+         SELECT m.created_at FROM messages m
+          WHERE m.inbox_id = i.id AND m.direction = 'inbound' AND NOT ('spam' = ANY(m.labels))
+          ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+       ) lr ON true
       WHERE ${f.sql}${extra}
        AND ($${n - 2}::timestamptz IS NULL OR (i.created_at, i.id) < ($${n - 2}::timestamptz, $${n - 1}::uuid))
      ORDER BY i.created_at DESC, i.id DESC LIMIT $${n}::int`,

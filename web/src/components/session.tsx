@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import useSWR, { type SWRConfiguration } from "swr";
-import { loadSession, request, saveSession, type Session } from "@/lib/api";
+import { enc, loadSession, request, saveSession, type Session } from "@/lib/api";
+import type { Inbox } from "@/lib/types";
 
 interface Ctx {
   session: Session | null;
@@ -75,4 +76,23 @@ export function useApiData<T>(path: string | null, config?: SWRConfiguration<T>)
     revalidateOnFocus: false,
     ...config,
   });
+}
+
+/** Every inbox in the organization (follows pagination), each with its last sent / received time. */
+export function useAllInboxes(config?: SWRConfiguration<Inbox[]>) {
+  const { session } = useSession();
+  return useSWR<Inbox[]>(
+    session ? [session.baseUrl, session.apiKey, "all-inboxes"] : null,
+    async () => {
+      const all: Inbox[] = [];
+      let token: string | null = null;
+      do {
+        const r: { inboxes: Inbox[]; next_page_token: string | null } = await request(session!, `/v0/inboxes?limit=100${token ? `&page_token=${enc(token)}` : ""}`);
+        all.push(...r.inboxes);
+        token = r.next_page_token;
+      } while (token && all.length < 2000);
+      return all;
+    },
+    { revalidateOnFocus: false, refreshInterval: 30_000, ...config },
+  );
 }
