@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, toastError } from "@/components/common";
+import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, Pager, StatusBadge, toastError } from "@/components/common";
 import { useAllInboxes, useApi, useApiData } from "@/components/session";
 import type { Domain, Inbox, Pod } from "@/lib/types";
 import { enc } from "@/lib/api";
@@ -130,6 +130,7 @@ function CreateInboxDialog({ onCreated }: { onCreated: () => void }) {
 }
 
 type Sort = "activity" | "created";
+type Show = "all" | "replied" | "quiet";
 
 /** Newest mail in either direction, falling back to creation time for inboxes that have no mail yet. */
 const activityAt = (i: Inbox) => Math.max(...[i.last_sent_at, i.last_received_at].map((t) => (t ? Date.parse(t) : 0)));
@@ -155,16 +156,26 @@ export default function InboxesPage() {
   const { data, mutate, isLoading } = useAllInboxes({ refreshInterval: 15_000 });
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<Sort>("activity");
+  const [show, setShow] = useState<Show>("all");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const inboxes = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const rows = (data ?? []).filter((i) => !q || i.inbox_id.includes(q) || (i.display_name ?? "").toLowerCase().includes(q));
+    const rows = (data ?? []).filter(
+      (i) =>
+        (!q || i.inbox_id.includes(q) || (i.display_name ?? "").toLowerCase().includes(q)) &&
+        (show === "all" || (show === "replied" ? !!i.last_received_at : !i.last_received_at)),
+    );
     return sort === "activity" ? [...rows].sort((a, b) => activityAt(b) - activityAt(a) || Date.parse(b.created_at) - Date.parse(a.created_at)) : rows;
-  }, [data, filter, sort]);
+  }, [data, filter, sort, show]);
+  const pageCount = Math.max(1, Math.ceil(inboxes.length / pageSize));
+  const current = Math.min(page, pageCount - 1);
+  const rows = inboxes.slice(current * pageSize, (current + 1) * pageSize);
 
-  const shownSelected = inboxes.filter((i) => selected.has(i.inbox_id));
-  const allShown = inboxes.length > 0 && shownSelected.length === inboxes.length;
+  const shownSelected = rows.filter((i) => selected.has(i.inbox_id));
+  const allShown = rows.length > 0 && shownSelected.length === rows.length;
   const toggle = (id: string, on: boolean) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -175,7 +186,7 @@ export default function InboxesPage() {
   const toggleAll = (on: boolean) =>
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const i of inboxes) {
+      for (const i of rows) {
         if (on) next.add(i.inbox_id);
         else next.delete(i.inbox_id);
       }
@@ -206,7 +217,7 @@ export default function InboxesPage() {
       ) : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Input placeholder="Filter by address or name" value={filter} onChange={(e) => setFilter(e.target.value)} className="max-w-xs" aria-label="Filter inboxes" />
+            <Input placeholder="Filter by address or name" value={filter} onChange={(e) => (setFilter(e.target.value), setPage(0))} className="max-w-xs" aria-label="Filter inboxes" />
             <div className="flex gap-1" role="tablist" aria-label="Sort inboxes">
               {(
                 [
@@ -218,16 +229,32 @@ export default function InboxesPage() {
                   key={id}
                   role="tab"
                   aria-selected={sort === id}
-                  onClick={() => setSort(id)}
+                  onClick={() => (setSort(id), setPage(0))}
                   className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", sort === id && "bg-accent text-foreground")}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <span className="ml-auto text-xs text-muted-foreground">
-              {inboxes.length} of {data.length} inboxes
-            </span>
+            <div className="flex gap-1" role="tablist" aria-label="Filter by replies">
+              {(
+                [
+                  ["all", "All"],
+                  ["replied", "Got replies"],
+                  ["quiet", "No replies"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={show === id}
+                  onClick={() => (setShow(id), setPage(0))}
+                  className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", show === id && "bg-accent text-foreground")}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           {selected.size > 0 ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-accent/50 px-3 py-2" role="status">
@@ -250,8 +277,8 @@ export default function InboxesPage() {
                     <Checkbox
                       checked={allShown ? true : shownSelected.length ? "indeterminate" : false}
                       onCheckedChange={(v) => toggleAll(v === true)}
-                      aria-label="Select all shown inboxes"
-                      disabled={!inboxes.length}
+                      aria-label="Select all inboxes on this page"
+                      disabled={!rows.length}
                     />
                   </TableHead>
                   <TableHead>Address</TableHead>
@@ -262,14 +289,14 @@ export default function InboxesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {inboxes.length === 0 ? (
+                {rows.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
                       No inboxes match.
                     </TableCell>
                   </TableRow>
                 ) : null}
-                {inboxes.map((i) => (
+                {rows.map((i) => (
                   <TableRow key={i.inbox_id} className="group" data-state={selected.has(i.inbox_id) ? "selected" : undefined}>
                     <TableCell>
                       <Checkbox checked={selected.has(i.inbox_id)} onCheckedChange={(v) => toggle(i.inbox_id, v === true)} aria-label={`Select ${i.inbox_id}`} />
@@ -320,6 +347,15 @@ export default function InboxesPage() {
               </TableBody>
             </Table>
           </div>
+          <Pager
+            page={current}
+            pageSize={pageSize}
+            shown={rows.length}
+            total={inboxes.length}
+            hasNext={current < pageCount - 1}
+            onPage={setPage}
+            onPageSize={(n) => (setPageSize(n), setPage(0))}
+          />
         </div>
       )}
     </div>

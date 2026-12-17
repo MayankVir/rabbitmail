@@ -21,6 +21,8 @@ const FILTERS = [
   { id: "all", label: "All", query: "" },
   { id: "unread", label: "Unread", query: "&labels=unread" },
   { id: "sent", label: "Sent", query: "&labels=sent" },
+  { id: "replied", label: "Got replies", query: "&replied=true" },
+  { id: "no-reply", label: "No reply yet", query: "&labels=sent&replied=false" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
 ];
 
@@ -45,7 +47,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
         <Input value={q} onChange={(e) => (setQ(e.target.value), !e.target.value && setSearch(""))} placeholder="Search mail" className="pl-8" aria-label="Search mail" />
       </form>
       {!search ? (
-        <div className="mt-2 flex gap-1" role="tablist" aria-label="Filter threads">
+        <div className="mt-2 flex flex-wrap gap-1" role="tablist" aria-label="Filter threads">
           {FILTERS.map((x) => (
             <button
               key={x.id}

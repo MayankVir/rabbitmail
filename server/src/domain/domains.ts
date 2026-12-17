@@ -89,7 +89,7 @@ export function domainRecords(region: string, d: DomainRow) {
   return recs;
 }
 
-export function serializeDomain(s: Services, d: DomainRow) {
+export function serializeDomain(s: Services, d: DomainRow & { inbox_count?: number }) {
   return {
     domain_id: d.id,
     domain: d.name,
@@ -106,6 +106,7 @@ export function serializeDomain(s: Services, d: DomainRow) {
       suspended_reason: d.suspended_reason,
     },
     records: domainRecords(s.config.region, d),
+    ...(d.inbox_count !== undefined ? { inbox_count: d.inbox_count } : {}),
     verified_at: d.verified_at,
     created_at: d.created_at,
   };
@@ -334,8 +335,9 @@ export async function listDomains(s: Services, a: Auth, q: DomainFilters = {}) {
   }
   const limit = q.limit ?? 100;
   params.push(limit + 1);
-  const rows = await s.db.query<DomainRow>(
-    `SELECT * FROM domains d WHERE ${where.join(" AND ")} ORDER BY d.created_at DESC, d.id DESC LIMIT $${params.length}::int`,
+  const rows = await s.db.query<DomainRow & { inbox_count: number }>(
+    `SELECT d.*, (SELECT count(*)::int FROM inboxes i WHERE split_part(i.address, '@', 2) = d.name) AS inbox_count
+       FROM domains d WHERE ${where.join(" AND ")} ORDER BY d.created_at DESC, d.id DESC LIMIT $${params.length}::int`,
     params as any,
   );
   const page = rows.slice(0, limit);

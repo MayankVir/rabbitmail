@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { CheckIcon, CopyIcon, Loader2Icon } from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, Loader2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   AlertDialog,
@@ -167,4 +168,63 @@ export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   const msg = error instanceof Error ? error.message : String(error);
   return <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{msg}</p>;
+}
+
+export const PAGE_SIZES = [10, 25, 50, 100];
+
+/**
+ * Previous / next controls with a page-size picker. Pass `total` when every row is known
+ * (client-side paging); omit it for cursor paging, where only "is there a next page" is known.
+ */
+export function Pager({
+  page,
+  pageSize,
+  shown,
+  total,
+  hasNext,
+  loading,
+  onPage,
+  onPageSize,
+}: {
+  /** Zero-based. */
+  page: number;
+  pageSize: number;
+  /** Rows on this page. */
+  shown: number;
+  total?: number;
+  hasNext: boolean;
+  loading?: boolean;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
+}) {
+  const from = shown ? page * pageSize + 1 : 0;
+  const to = page * pageSize + shown;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+      <p className="text-muted-foreground" aria-live="polite">
+        {total !== undefined ? `${from}–${to} of ${total}` : `Page ${page + 1}${shown ? ` · ${from}–${to}` : ""}`}
+      </p>
+      <div className="flex items-center gap-2">
+        <span className="hidden text-xs text-muted-foreground sm:inline">Rows per page</span>
+        <Select value={String(pageSize)} onValueChange={(v) => onPageSize(Number(v))}>
+          <SelectTrigger size="sm" className="w-[72px]" aria-label="Rows per page">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PAGE_SIZES.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button variant="outline" size="icon-sm" disabled={page === 0 || loading} onClick={() => onPage(page - 1)} aria-label="Previous page">
+          <ChevronLeftIcon />
+        </Button>
+        <Button variant="outline" size="icon-sm" disabled={!hasNext || loading} onClick={() => onPage(page + 1)} aria-label="Next page">
+          <ChevronRightIcon />
+        </Button>
+      </div>
+    </div>
+  );
 }

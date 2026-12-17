@@ -122,6 +122,8 @@ export interface Domain {
   failure_reason: string | null;
   reputation?: { status: string; level: number; suspended_at: string | null; suspended_reason: string | null };
   records: DnsRecord[];
+  /** Only on list responses. */
+  inbox_count?: number;
   verified_at: string | null;
   created_at: string;
 }

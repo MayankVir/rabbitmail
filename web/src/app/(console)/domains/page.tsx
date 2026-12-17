@@ -8,13 +8,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { ConfirmDelete, CopyButton, EmptyState, PageHeader, StatusBadge, toastError } from "@/components/common";
+import { ConfirmDelete, CopyButton, EmptyState, PageHeader, Pager, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
 import type { Domain, Organization } from "@/lib/types";
-import { timeAgo } from "@/lib/format";
+import { enc } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { dateTime, timeAgo } from "@/lib/format";
 
 const PURPOSE: Record<string, string> = {
   receiving: "Receive mail",
@@ -105,145 +106,271 @@ function AddDomainDialog({ onAdded }: { onAdded: () => void }) {
   );
 }
 
-function DomainCard({ d, onChange }: { d: Domain; onChange: () => void }) {
+/** Records that must be live for the domain to verify; DMARC is only a recommendation. */
+const required = (d: Domain) => d.records.filter((r) => r.status !== "recommended");
+
+function DomainDetails({ d, onClose, onChange }: { d: Domain | null; onClose: () => void; onChange: () => void }) {
   const api = useApi();
   const [checking, setChecking] = useState(false);
   const [publishing, setPublishing] = useState(false);
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <CardTitle className="flex items-center gap-2 font-mono text-base">
-            {d.domain} <StatusBadge status={d.status} />
-          </CardTitle>
-          <CardDescription>
-            {d.status === "verified"
-              ? `Verified ${timeAgo(d.verified_at)}. Inboxes can use this domain.`
-              : "Publish the records below at your DNS provider. We check automatically every few minutes."}
-            {d.failure_reason ? <span className="ml-1 text-destructive">({d.failure_reason})</span> : null}
-          </CardDescription>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={publishing}
-            onClick={async () => {
-              setPublishing(true);
-              try {
-                const r = await api<{ zone: string; count: number }>(`/v0/domains/${d.domain_id}/publish-dns`, { method: "POST" });
-                toast.success(`Published ${r.count} records to ${r.zone}. Verify in a minute.`);
-              } catch (err) {
-                toastError(err);
-              } finally {
-                setPublishing(false);
-              }
-            }}
-          >
-            {publishing ? <Loader2Icon className="animate-spin" /> : null}
-            Publish DNS
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={checking}
-            onClick={async () => {
-              setChecking(true);
-              try {
-                const r = await api<Domain>(`/v0/domains/${d.domain_id}/verify`, { method: "POST" });
-                toast(r.status === "verified" ? `${d.domain} is verified` : `${d.domain} is ${r.status}. Some records are not live yet.`);
-                onChange();
-              } catch (err) {
-                toastError(err);
-              } finally {
-                setChecking(false);
-              }
-            }}
-          >
-            {checking ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-            Verify
-          </Button>
-          <ConfirmDelete
-            title={`Remove ${d.domain}?`}
-            description="The domain is removed from RabbitMail and its sending identity is deleted. Delete its inboxes first."
-            confirmLabel="Remove"
-            onConfirm={async () => {
-              await api(`/v0/domains/${d.domain_id}`, { method: "DELETE" });
-              toast.success(`Removed ${d.domain}`);
-              onChange();
-            }}
-            trigger={
-              <Button variant="ghost" size="icon-sm" aria-label={`Remove ${d.domain}`} className="text-muted-foreground hover:text-destructive">
-                <Trash2Icon />
-              </Button>
-            }
-          />
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="overflow-x-auto rounded-md border border-border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Purpose</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Name</TableHead>
-                <TableHead>Value</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {d.records.map((r) => (
-                <TableRow key={`${r.purpose}-${r.name}`}>
-                  <TableCell className="text-muted-foreground whitespace-nowrap">{PURPOSE[r.purpose] ?? r.purpose}</TableCell>
-                  <TableCell className="font-mono text-xs">{r.type}</TableCell>
-                  <TableCell className="whitespace-normal">
-                    <div className="flex items-center gap-1">
-                      <span className="font-mono text-xs break-all">{r.name}</span>
-                      <CopyButton value={r.name} label="Copy name" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="max-w-md min-w-64 whitespace-normal">
-                    <div className="flex items-center gap-1">
-                      <span className="font-mono text-xs break-all">
-                        {r.priority !== undefined ? `${r.priority} ` : ""}
-                        {r.value}
-                      </span>
-                      <CopyButton value={r.priority !== undefined ? `${r.priority} ${r.value}` : r.value} label="Copy value" />
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={r.status} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-        <p className="mt-3 text-xs text-muted-foreground">
-          The DKIM key is 1024-bit, so its record fits in a single TXT string on every DNS host. Proxied records (such as Cloudflare&apos;s orange cloud) must be set to DNS only.
-        </p>
-      </CardContent>
-    </Card>
+    <Dialog open={!!d} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+        {d ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex flex-wrap items-center gap-2 pr-8 font-mono text-base">
+                {d.domain} <StatusBadge status={d.status} />
+              </DialogTitle>
+              <DialogDescription>
+                {d.status === "verified"
+                  ? `Verified ${timeAgo(d.verified_at)}. Inboxes can use this domain.`
+                  : "Publish the records below at your DNS provider. We check automatically every few minutes."}
+                {d.failure_reason ? <span className="ml-1 text-destructive">({d.failure_reason})</span> : null}
+              </DialogDescription>
+            </DialogHeader>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+              <div>
+                <dt className="text-xs text-muted-foreground">Inboxes</dt>
+                <dd>{d.inbox_count ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Receiving mail</dt>
+                <dd>{d.inbound_enabled ? "Enabled" : "Off"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Reputation</dt>
+                <dd className="flex items-center gap-1.5">
+                  <StatusBadge status={d.reputation?.status ?? "ok"} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Added</dt>
+                <dd>{dateTime(d.created_at)}</dd>
+              </div>
+            </dl>
+            <div className="overflow-x-auto rounded-md border border-border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Purpose</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Value</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {d.records.map((r) => (
+                    <TableRow key={`${r.purpose}-${r.name}`}>
+                      <TableCell className="text-muted-foreground whitespace-nowrap">{PURPOSE[r.purpose] ?? r.purpose}</TableCell>
+                      <TableCell className="font-mono text-xs">{r.type}</TableCell>
+                      <TableCell className="whitespace-normal">
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-xs break-all">{r.name}</span>
+                          <CopyButton value={r.name} label="Copy name" />
+                        </div>
+                      </TableCell>
+                      <TableCell className="max-w-md min-w-64 whitespace-normal">
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-xs break-all">
+                            {r.priority !== undefined ? `${r.priority} ` : ""}
+                            {r.value}
+                          </span>
+                          <CopyButton value={r.priority !== undefined ? `${r.priority} ${r.value}` : r.value} label="Copy value" />
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={r.status} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The DKIM key is 1024-bit, so its record fits in a single TXT string on every DNS host. Proxied records (such as Cloudflare&apos;s orange cloud) must be set to DNS only.
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ConfirmDelete
+                title={`Remove ${d.domain}?`}
+                description="The domain is removed from RabbitMail and its sending identity is deleted. Delete its inboxes first."
+                confirmLabel="Remove"
+                onConfirm={async () => {
+                  await api(`/v0/domains/${d.domain_id}`, { method: "DELETE" });
+                  toast.success(`Removed ${d.domain}`);
+                  onClose();
+                  onChange();
+                }}
+                trigger={
+                  <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive">
+                    <Trash2Icon /> Remove domain
+                  </Button>
+                }
+              />
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={publishing}
+                  onClick={async () => {
+                    setPublishing(true);
+                    try {
+                      const r = await api<{ zone: string; count: number }>(`/v0/domains/${d.domain_id}/publish-dns`, { method: "POST" });
+                      toast.success(`Published ${r.count} records to ${r.zone}. Verify in a minute.`);
+                    } catch (err) {
+                      toastError(err);
+                    } finally {
+                      setPublishing(false);
+                    }
+                  }}
+                >
+                  {publishing ? <Loader2Icon className="animate-spin" /> : null}
+                  Publish DNS
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={checking}
+                  onClick={async () => {
+                    setChecking(true);
+                    try {
+                      const r = await api<Domain>(`/v0/domains/${d.domain_id}/verify`, { method: "POST" });
+                      toast(r.status === "verified" ? `${d.domain} is verified` : `${d.domain} is ${r.status}. Some records are not live yet.`);
+                      onChange();
+                    } catch (err) {
+                      toastError(err);
+                    } finally {
+                      setChecking(false);
+                    }
+                  }}
+                >
+                  {checking ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                  Verify
+                </Button>
+              </div>
+            </div>
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
   );
 }
 
+const STATUS_TABS = [
+  { id: "", label: "All" },
+  { id: "verified", label: "Verified" },
+  { id: "verifying", label: "Verifying" },
+  { id: "pending", label: "Pending" },
+  { id: "failed", label: "Failed" },
+];
+
 export default function DomainsPage() {
-  const { data, mutate, isLoading } = useApiData<{ domains: Domain[] }>("/v0/domains", { refreshInterval: 30_000 });
+  const [pageSize, setPageSize] = useState(25);
+  const [status, setStatus] = useState("");
+  // Cursor paging: tokens[n] is the token that fetches page n.
+  const [tokens, setTokens] = useState<(string | null)[]>([null]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const page = tokens.length - 1;
+  const path = `/v0/domains?limit=${pageSize}${status ? `&status=${status}` : ""}${tokens[page] ? `&page_token=${enc(tokens[page]!)}` : ""}`;
+  const { data, mutate, isLoading, isValidating } = useApiData<{ domains: Domain[]; next_page_token: string | null }>(path, { refreshInterval: 30_000, keepPreviousData: true });
+  const domains = data?.domains ?? [];
+  const open = domains.find((d) => d.domain_id === openId) ?? null;
+  const reset = () => setTokens([null]);
+
   return (
     <div className="space-y-6">
-      <PageHeader title="Domains" description="Custom domains for sending and receiving. Each gets DKIM signing, a bounce subdomain and a DMARC policy." actions={<AddDomainDialog onAdded={() => mutate()} />} />
+      <PageHeader title="Domains" description="Custom domains for sending and receiving. Each gets DKIM signing, a bounce subdomain and a DMARC policy." actions={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       {isLoading ? (
         <Skeleton className="h-64 w-full" />
-      ) : !data?.domains.length ? (
-        <EmptyState icon={<GlobeIcon />} title="No custom domains" description="Inboxes use the shared domain until you add your own." action={<AddDomainDialog onAdded={() => mutate()} />} />
+      ) : !domains.length && !status && page === 0 ? (
+        <EmptyState icon={<GlobeIcon />} title="No custom domains" description="Inboxes use the shared domain until you add your own." action={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       ) : (
-        <div className="space-y-4">
-          {data.domains.map((d) => (
-            <DomainCard key={d.domain_id} d={d} onChange={() => mutate()} />
-          ))}
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter by status">
+            {STATUS_TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={status === t.id}
+                onClick={() => (setStatus(t.id), reset())}
+                className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", status === t.id && "bg-accent text-foreground")}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Domain</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>DNS records</TableHead>
+                  <TableHead>Inboxes</TableHead>
+                  <TableHead>Added</TableHead>
+                  <TableHead className="w-24" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {!domains.length ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                      No domains with this status.
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+                {domains.map((d) => {
+                  const req = required(d);
+                  const live = req.filter((r) => r.status === "verified").length;
+                  return (
+                    <TableRow key={d.domain_id} className="group cursor-pointer" onClick={() => setOpenId(d.domain_id)}>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-[13px] font-medium">{d.domain}</span>
+                          <span onClick={(e) => e.stopPropagation()}>
+                            <CopyButton value={d.domain} label="Copy domain" className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" />
+                          </span>
+                        </div>
+                        {d.failure_reason ? <p className="text-xs text-destructive">{d.failure_reason}</p> : null}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={d.status} />
+                      </TableCell>
+                      <TableCell className={cn("font-mono text-xs", live === req.length ? "text-foreground" : "text-muted-foreground")}>
+                        {live}/{req.length} live
+                      </TableCell>
+                      <TableCell>{d.inbox_count ?? "—"}</TableCell>
+                      <TableCell className="text-muted-foreground">{timeAgo(d.created_at)}</TableCell>
+                      <TableCell>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenId(d.domain_id);
+                          }}
+                        >
+                          Details
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+          <Pager
+            page={page}
+            pageSize={pageSize}
+            shown={domains.length}
+            hasNext={!!data?.next_page_token}
+            loading={isValidating && !data}
+            onPage={(n) => setTokens((t) => (n > page ? [...t, data?.next_page_token ?? null] : t.slice(0, n + 1)))}
+            onPageSize={(n) => (setPageSize(n), reset())}
+          />
         </div>
       )}
+      <DomainDetails d={open} onClose={() => setOpenId(null)} onChange={() => mutate()} />
     </div>
   );
 }

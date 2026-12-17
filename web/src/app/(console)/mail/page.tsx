@@ -22,6 +22,8 @@ const FILTERS = [
   { id: "unread", label: "Unread", query: "&labels=unread" },
   { id: "sent", label: "Sent", query: "&labels=sent" },
   { id: "received", label: "Received", query: "&labels=received" },
+  { id: "replied", label: "Got replies", query: "&replied=true" },
+  { id: "no-reply", label: "No reply yet", query: "&labels=sent&replied=false" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
 ];
 
@@ -160,7 +162,7 @@ function MergedMail() {
       <div className="grid gap-6 lg:h-[calc(100vh-14rem)] lg:grid-cols-[360px_1fr]">
         <div className={cn("flex min-h-0 min-w-0 flex-col gap-2 lg:flex", selectedThread ? "hidden" : "flex")}>
           {loadingInboxes ? <Skeleton className="h-10 w-full" /> : <InboxPicker inboxes={pickerRows} picked={picked} onChange={(ids) => go({ inboxes: ids, thread: null })} />}
-          <div className="flex gap-1" role="tablist" aria-label="Filter threads">
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter threads">
             {FILTERS.map((x) => (
               <button
                 key={x.id}
