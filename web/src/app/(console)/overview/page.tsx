@@ -56,7 +56,7 @@ export default function OverviewPage() {
     <div className="space-y-6">
       <PageHeader
         title="Overview"
-        description="Your view of Kushal's account: keys, domains, mail volume, and anything that needs attention."
+        description={`${org?.name ?? "This organization"}: domains, inboxes, mail volume, and anything that needs attention.`}
         actions={
           <Button asChild variant="outline" size="sm">
             <Link href="/analytics">

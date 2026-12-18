@@ -135,7 +135,7 @@ export default function ApiKeysPage() {
   const [revealed, setRevealed] = useState<string | null>(null);
   return (
     <div className="space-y-6">
-      <PageHeader title="API keys" description="Create a key and hand it to Kushal. He uses it for the API and the MCP server. The secret is shown once; rotate replaces a lost one." actions={<CreateKeyDialog onCreated={() => mutate()} />} />
+      <PageHeader title="API keys" description="Keys for this organization's agents and code, for the API and the MCP server. The secret is shown once; rotate replaces a lost one." actions={<CreateKeyDialog onCreated={() => mutate()} />} />
       <Dialog open={revealed !== null} onOpenChange={(o) => { if (!o) setRevealed(null); }}>
         <DialogContent>
           <DialogHeader>
