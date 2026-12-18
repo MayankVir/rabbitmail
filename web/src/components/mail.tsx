@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ArrowLeftIcon, CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeftIcon, ChevronsUpDownIcon, CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { ConfirmDelete, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
 import type { Message, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
-import { bytes, dateTime, initials } from "@/lib/format";
+import { bytes, dateTime, displayName, initials, parseAddress, shortTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const SYSTEM_LABELS = new Set(["sent", "received"]);
@@ -25,16 +25,57 @@ const textToHtml = (t: string) =>
     .map((p) => `<p>${p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")}</p>`)
     .join("");
 
-/** HTML mail rendered in a sandboxed iframe with no scripts, forms or same-origin access. */
+/**
+ * HTML mail rendered in a sandboxed iframe. Scripts, forms and popups-with-opener stay blocked;
+ * same-origin is allowed only so the frame can be sized to its content (nothing in it can run).
+ */
 function HtmlBody({ html }: { html: string }) {
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>body{font:14px/1.55 system-ui,sans-serif;margin:0;padding:12px;color:#0f172a;background:#fff;word-wrap:break-word}img{max-width:100%;height:auto}</style></head><body>${html}</body></html>`;
-  return <iframe title="Message HTML" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={doc} className="h-96 w-full rounded-md border border-border bg-white" />;
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(200);
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>body{font:14px/1.55 system-ui,sans-serif;margin:0;padding:12px;color:#0f172a;background:#fff;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:2px solid #cbd5e1;color:#475569}</style></head><body>${html}</body></html>`;
+  const fit = () => {
+    const h = ref.current?.contentDocument?.documentElement.scrollHeight;
+    if (h) setHeight(Math.min(Math.max(h + 4, 80), 1600));
+  };
+  return (
+    <iframe
+      ref={ref}
+      title="Message HTML"
+      sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
+      srcDoc={doc}
+      onLoad={fit}
+      style={{ height }}
+      className="w-full rounded-md border border-border bg-white"
+    />
+  );
 }
 
-export function MessageCard({ m, inbox }: { m: Message; inbox: string }) {
+/** Collapsed one-line view of an older message; click to expand. */
+function MessageRow({ m, onOpen }: { m: Message; onOpen: () => void }) {
+  const outbound = m.direction === "outbound";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent"
+    >
+      <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold", outbound ? "bg-brand/15 text-brand" : "bg-muted text-muted-foreground")}>
+        {initials(parseAddress(m.from).address)}
+      </span>
+      <span className="w-40 shrink-0 truncate text-sm font-medium">{outbound ? "You" : displayName(m.from)}</span>
+      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{m.preview ?? ""}</span>
+      <time className="shrink-0 text-xs text-muted-foreground" dateTime={m.timestamp}>
+        {shortTime(m.timestamp)}
+      </time>
+    </button>
+  );
+}
+
+export function MessageCard({ m, inbox, onCollapse }: { m: Message; inbox: string; onCollapse?: () => void }) {
   const api = useApi();
   const [showFull, setShowFull] = useState(false);
-  const [showHtml, setShowHtml] = useState(false);
+  const noText = !(m.text ?? m.extracted_text)?.trim();
+  const [showHtml, setShowHtml] = useState(noText && !!m.html);
   const shown = showFull ? m.text ?? m.extracted_text : m.extracted_text ?? m.text;
   const hasQuote = !!m.text && !!m.extracted_text && m.text.trim() !== m.extracted_text.trim();
   const outbound = m.direction === "outbound";
@@ -53,13 +94,16 @@ export function MessageCard({ m, inbox }: { m: Message; inbox: string }) {
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-start gap-3">
           <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold", outbound ? "bg-brand/15 text-brand" : "bg-muted text-muted-foreground")}>
-            {initials(m.from)}
+            {initials(parseAddress(m.from).address)}
           </span>
           <div className="min-w-0 text-sm">
-            <p className="truncate font-medium">{m.from}</p>
+            <p className="truncate">
+              <span className="font-medium">{displayName(m.from)}</span>
+              {parseAddress(m.from).name ? <span className="ml-1.5 text-xs text-muted-foreground">&lt;{parseAddress(m.from).address}&gt;</span> : null}
+            </p>
             <p className="truncate text-xs text-muted-foreground">
-              to {m.to.join(", ")}
-              {m.cc.length ? ` · cc ${m.cc.join(", ")}` : ""}
+              to {m.to.map(displayName).join(", ")}
+              {m.cc.length ? ` · cc ${m.cc.map(displayName).join(", ")}` : ""}
             </p>
           </div>
         </div>
@@ -69,16 +113,21 @@ export function MessageCard({ m, inbox }: { m: Message; inbox: string }) {
           {m.labels.filter((l) => !SYSTEM_LABELS.has(l) && l !== "opened" && l !== "bounced").map((l) => (
             <StatusBadge key={l} status={l} />
           ))}
-          <time className="text-xs text-muted-foreground" dateTime={m.timestamp}>
-            {dateTime(m.timestamp)}
+          <time className="text-xs text-muted-foreground" dateTime={m.timestamp} title={dateTime(m.timestamp)}>
+            {shortTime(m.timestamp)}
           </time>
+          {onCollapse ? (
+            <Button variant="ghost" size="icon-xs" aria-label="Collapse message" onClick={onCollapse} className="text-muted-foreground">
+              <ChevronsUpDownIcon />
+            </Button>
+          ) : null}
         </div>
       </header>
       <div className="mt-3">
         {showHtml && m.html ? (
           <HtmlBody html={m.html} />
         ) : (
-          <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{shown || <span className="text-muted-foreground">(no text body)</span>}</pre>
+          <pre className="max-w-prose whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{shown || <span className="text-muted-foreground">(no text body)</span>}</pre>
         )}
       </div>
       {m.attachments?.length ? (
@@ -298,6 +347,9 @@ export function ComposeDialog({ inbox, onDone }: { inbox: string; onDone: () => 
 export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: string; threadId: string; onBack: () => void; onDeleted: () => void }) {
   const api = useApi();
   const { data: t, mutate, error } = useApiData<Thread>(`/v0/inboxes/${enc(inbox)}/threads/${threadId}`, { refreshInterval: 10_000 });
+  // Message ids the reader expanded or collapsed by hand; everything else follows the default.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const [showAll, setShowAll] = useState(false);
 
   // Opening a thread marks its unread messages read.
   useEffect(() => {
@@ -310,20 +362,32 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
 
   if (error) return <p className="text-sm text-destructive">{error.message}</p>;
   if (!t) return <Skeleton className="h-64 w-full" />;
-  const last = t.messages?.at(-1);
-  const lastInbound = [...(t.messages ?? [])].reverse().find((m) => m.direction === "inbound") ?? last;
+  const messages = t.messages ?? [];
+  const last = messages.at(-1);
+  const lastInbound = [...messages].reverse().find((m) => m.direction === "inbound") ?? last;
+  // By default the newest message and any unread ones are open; the rest are one-line rows.
+  const isOpen = (m: Message, i: number) => toggled[m.message_id] ?? (i === messages.length - 1 || m.labels.includes("unread"));
+  // Long threads hide the middle behind one "N earlier messages" row.
+  const hideMiddle = !showAll && messages.length > 4;
+  const people = Array.from(new Set(messages.flatMap((m) => [m.from, ...m.to, ...m.cc]).map((a) => parseAddress(a).address))).filter((a) => a !== inbox);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
         <div className="flex min-w-0 items-start gap-2">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back to threads">
             <ArrowLeftIcon />
           </Button>
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold break-words">{t.subject || "(no subject)"}</h2>
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {t.labels.filter((l) => l !== "unread").map((l) => (
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-lg font-semibold leading-snug break-words">{t.subject || "(no subject)"}</h2>
+            <p className="text-xs text-muted-foreground">
+              <span className="font-mono">{inbox}</span>
+              {people.length ? <> ↔ {people.slice(0, 3).join(", ")}{people.length > 3 ? ` +${people.length - 3}` : ""}</> : null}
+              {" · "}
+              {messages.length} message{messages.length === 1 ? "" : "s"}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {t.labels.filter((l) => l !== "unread" && !SYSTEM_LABELS.has(l)).map((l) => (
                 <StatusBadge key={l} status={l} />
               ))}
             </div>
@@ -344,10 +408,27 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
           }
         />
       </div>
-      <div className="space-y-3">
-        {t.messages?.map((m) => (
-          <MessageCard key={m.message_id} m={m} inbox={inbox} />
-        ))}
+      <div className="space-y-2">
+        {messages.map((m, i) => {
+          if (hideMiddle && i > 0 && i < messages.length - 2) {
+            if (i !== 1) return null;
+            return (
+              <button
+                key="more"
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="w-full rounded-lg border border-dashed border-border py-1.5 text-center text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {messages.length - 3} earlier message{messages.length - 3 === 1 ? "" : "s"}
+              </button>
+            );
+          }
+          return isOpen(m, i) ? (
+            <MessageCard key={m.message_id} m={m} inbox={inbox} onCollapse={messages.length > 1 ? () => setToggled((x) => ({ ...x, [m.message_id]: false })) : undefined} />
+          ) : (
+            <MessageRow key={m.message_id} m={m} onOpen={() => setToggled((x) => ({ ...x, [m.message_id]: true }))} />
+          );
+        })}
       </div>
       {lastInbound ? <ReplyBox inbox={inbox} message={lastInbound} onSent={() => mutate()} /> : null}
     </div>

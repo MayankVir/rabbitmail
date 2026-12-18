@@ -11,21 +11,24 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, PageHeader } from "@/components/common";
 import { ComposeDialog, ThreadView } from "@/components/mail";
-import { useAllInboxes, useSession } from "@/components/session";
-import { enc, request } from "@/lib/api";
-import type { Thread } from "@/lib/types";
-import { timeAgo } from "@/lib/format";
+import { useAllInboxes, useApiData, useSession } from "@/components/session";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { enc, request, sessionScope } from "@/lib/api";
+import type { Organization, Thread } from "@/lib/types";
+import { displayName, shortTime, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+// "Inbox" is threads with at least one received message, so bulk outbound with no answer stays out of the way.
 const FILTERS = [
-  { id: "all", label: "All", query: "" },
+  { id: "inbox", label: "Inbox", query: "&labels=received" },
   { id: "unread", label: "Unread", query: "&labels=unread" },
+  { id: "replied", label: "Replies", query: "&replied=true" },
   { id: "sent", label: "Sent", query: "&labels=sent" },
-  { id: "received", label: "Received", query: "&labels=received" },
-  { id: "replied", label: "Got replies", query: "&replied=true" },
-  { id: "no-reply", label: "No reply yet", query: "&labels=sent&replied=false" },
+  { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false" },
+  { id: "all", label: "All", query: "" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
 ];
+const ALL_DOMAINS = "__all__";
 
 interface Page {
   threads: Thread[];
@@ -106,24 +109,28 @@ function MergedMail() {
   const router = useRouter();
   const search = useSearchParams();
   const { data: all, isLoading: loadingInboxes } = useAllInboxes();
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState("inbox");
+  const { data: org } = useApiData<Organization>("/v0/organizations");
 
   const known = useMemo(() => new Set((all ?? []).map((i) => i.inbox_id)), [all]);
   const picked = useMemo(() => (search.get("inboxes") ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).filter((x) => !all || known.has(x)), [search, all, known]);
+  const domain = search.get("domain") ?? "";
+  const domains = useMemo(() => Array.from(new Set((all ?? []).map((i) => i.inbox_id.split("@")[1]))).sort(), [all]);
   const selectedThread = search.get("thread");
   const selectedInbox = search.get("in");
 
-  const go = (next: { inboxes?: string[]; thread?: { id: string; inbox: string } | null }) => {
+  const go = (next: { inboxes?: string[]; thread?: { id: string; inbox: string } | null; domain?: string }) => {
     const ids = next.inboxes ?? picked;
+    const d = next.domain ?? domain;
     const t = next.thread === undefined ? (selectedThread && selectedInbox ? { id: selectedThread, inbox: selectedInbox } : null) : next.thread;
-    const qs = [ids.length ? `inboxes=${ids.map(enc).join(",")}` : "", t ? `thread=${t.id}&in=${enc(t.inbox)}` : ""].filter(Boolean).join("&");
+    const qs = [d ? `domain=${enc(d)}` : "", ids.length ? `inboxes=${ids.map(enc).join(",")}` : "", t ? `thread=${t.id}&in=${enc(t.inbox)}` : ""].filter(Boolean).join("&");
     router.replace(`/mail${qs ? `?${qs}` : ""}`, { scroll: false });
   };
 
   const f = FILTERS.find((x) => x.id === filter)!;
-  const base = `/v0/threads?limit=50${picked.length ? `&inbox_ids=${picked.map(enc).join(",")}` : ""}${f.query}`;
+  const base = `/v0/threads?limit=50${picked.length ? `&inbox_ids=${picked.map(enc).join(",")}` : domain ? `&domain=${enc(domain)}` : ""}${f.query}`;
   const { data, size, setSize, isLoading, isValidating, mutate } = useSWRInfinite<Page>(
-    (i, prev) => (!session || !all || (prev && !prev.next_page_token) ? null : [session.baseUrl, session.apiKey, `${base}${prev ? `&page_token=${enc(prev.next_page_token!)}` : ""}`]),
+    (i, prev) => (!session || !all || (prev && !prev.next_page_token) ? null : [session.baseUrl, sessionScope(session), `${base}${prev ? `&page_token=${enc(prev.next_page_token!)}` : ""}`]),
     ([, , p]: [string, string, string]) => request<Page>(session!, p),
     { refreshInterval: 15_000, revalidateOnFocus: false },
   );
@@ -133,9 +140,10 @@ function MergedMail() {
   const pickerRows = useMemo(
     () =>
       (all ?? [])
+        .filter((i) => !domain || i.inbox_id.endsWith(`@${domain}`))
         .map((i) => ({ inbox_id: i.inbox_id, last: Math.max(i.last_sent_at ? Date.parse(i.last_sent_at) : 0, i.last_received_at ? Date.parse(i.last_received_at) : 0) }))
         .sort((a, b) => b.last - a.last),
-    [all],
+    [all, domain],
   );
 
   const single = picked.length === 1 ? picked[0] : null;
@@ -147,7 +155,11 @@ function MergedMail() {
     <div className="space-y-5">
       <PageHeader
         title="Mail"
-        description="Threads from one inbox, or from several merged into a single list ordered by latest activity."
+        description={
+          org
+            ? `${org.name}${org.contact_email ? ` · main email ${org.contact_email}` : ""} · ${all?.length ?? "…"} inboxes on ${domains.length} domain${domains.length === 1 ? "" : "s"}`
+            : "Threads from every inbox, newest first."
+        }
         actions={
           <>
             {single ? (
@@ -161,6 +173,21 @@ function MergedMail() {
       />
       <div className="grid gap-6 lg:h-[calc(100vh-14rem)] lg:grid-cols-[360px_1fr]">
         <div className={cn("flex min-h-0 min-w-0 flex-col gap-2 lg:flex", selectedThread ? "hidden" : "flex")}>
+          {domains.length > 1 ? (
+            <Select value={domain || ALL_DOMAINS} onValueChange={(v) => go({ domain: v === ALL_DOMAINS ? "" : v, inboxes: [], thread: null })}>
+              <SelectTrigger className="w-full" aria-label="Domain">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="max-h-80">
+                <SelectItem value={ALL_DOMAINS}>All domains ({domains.length})</SelectItem>
+                {domains.map((d) => (
+                  <SelectItem key={d} value={d} className="font-mono text-xs">
+                    {d}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
           {loadingInboxes ? <Skeleton className="h-10 w-full" /> : <InboxPicker inboxes={pickerRows} picked={picked} onChange={(ids) => go({ inboxes: ids, thread: null })} />}
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter threads">
             {FILTERS.map((x) => (
@@ -190,7 +217,8 @@ function MergedMail() {
                   const unread = t.labels.includes("unread");
                   const active = selectedThread === t.thread_id;
                   const sent = t.last_direction === "outbound";
-                  const who = t.senders.filter((s) => s !== t.inbox_id)[0] ?? t.recipients[0] ?? t.senders[0];
+                  const them = [...t.senders, ...t.recipients].filter((s) => !s.toLowerCase().includes(t.inbox_id));
+                  const who = displayName(them[0] ?? t.senders[0] ?? t.inbox_id);
                   return (
                     <li key={t.thread_id}>
                       <button
@@ -203,9 +231,11 @@ function MergedMail() {
                             {unread ? <span className="mr-1.5 inline-block size-1.5 rounded-full bg-brand align-middle" aria-label="Unread" /> : null}
                             {who}
                           </p>
-                          <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(t.timestamp)}</span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground" title={timeAgo(t.timestamp)}>
+                            {shortTime(t.timestamp)}
+                          </span>
                         </div>
-                        <p className="truncate text-[13px]">{t.subject || "(no subject)"}</p>
+                        <p className={cn("truncate text-[13px]", unread && "font-medium")}>{t.subject || "(no subject)"}</p>
                         <p className="truncate text-xs text-muted-foreground">{t.preview}</p>
                         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                           <InboxDot address={t.inbox_id} />

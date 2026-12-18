@@ -6,5 +6,5 @@ import { notFound } from "../lib/errors";
 export async function authForOrg(s: Services, orgId: string): Promise<Auth> {
   const org = await s.db.one<OrgRow>("SELECT * FROM organizations WHERE id = $1::uuid", [orgId]);
   if (!org) throw notFound("Organization");
-  return { org, orgId: org.id, keyId: "system", podId: null, inboxId: null, inboxAddress: null };
+  return { org, orgId: org.id, keyId: null, podId: null, inboxId: null, inboxAddress: null };
 }

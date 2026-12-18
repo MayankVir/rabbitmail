@@ -90,7 +90,7 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
     ws,
     fetch: fakeFetch,
     now: () => new Date(clock.t),
-    log: () => undefined,
+    log: (l: string, m: string, d?: unknown) => { if (process.env.TEST_LOG && l === "error") console.error(m, d); },
   };
   // Stand-in for EventBridge → SQS → fanout Lambda.
   bus.onPublish = async (events) => {

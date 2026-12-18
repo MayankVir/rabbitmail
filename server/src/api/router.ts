@@ -4,6 +4,7 @@ import type { Services } from "../lib/services";
 import { ApiError, badRequest, unauthorized } from "../lib/errors";
 import { authenticate, type Auth } from "../domain/auth";
 import { planOf } from "../domain/orgs";
+import { SESSION_PREFIX, userForSession } from "../domain/users";
 
 export interface HttpRequest {
   method: string;
@@ -49,6 +50,18 @@ export class Router {
   delete = (p: string, h: Handler) => this.add("api", "DELETE", p, h);
   admin = (method: string, p: string, h: Handler) => this.add("admin", method, p, h);
   public = (method: string, p: string, h: Handler) => this.add("public", method, p, h);
+
+  /** Run `check` before an already-registered route's handler. Throws if the route does not exist. */
+  guard(method: string, pattern: string, check: (c: Ctx) => void) {
+    const want = pattern.split("/").filter(Boolean).join("/");
+    const route = this.routes.find((r) => r.method === method && r.segments.join("/") === want);
+    if (!route) throw new Error(`guard: no route ${method} ${pattern}`);
+    const inner = route.handler;
+    route.handler = async (c) => {
+      check(c);
+      return inner(c);
+    };
+  }
 
   private match(method: string, path: string) {
     const parts = path.split("/").filter(Boolean);
@@ -117,7 +130,7 @@ export class Router {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       "access-control-allow-origin": "*",
-      "access-control-allow-headers": "authorization,content-type,idempotency-key,mcp-protocol-version,mcp-session-id",
+      "access-control-allow-headers": "authorization,content-type,idempotency-key,x-org-id,mcp-protocol-version,mcp-session-id",
       "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     };
     if (req.method === "OPTIONS") return { status: 204, headers, body: "" };
@@ -137,11 +150,15 @@ export class Router {
       let auth = null as unknown as Auth;
       if (best.route.kind === "admin") {
         const given = (req.headers["authorization"] ?? "").replace(/^Bearer\s+/i, "");
-        if (!adminToken || !given || given.length !== adminToken.length || !timingSafeEqual(Buffer.from(given), Buffer.from(adminToken))) {
+        // A signed-in superadmin may use admin routes, as may the operator's admin token.
+        if (given.startsWith(SESSION_PREFIX)) {
+          const user = await userForSession(s, given);
+          if (!user?.is_superadmin) throw unauthorized("Superadmin only");
+        } else if (!adminToken || !given || given.length !== adminToken.length || !timingSafeEqual(Buffer.from(given), Buffer.from(adminToken))) {
           throw unauthorized("Invalid admin token");
         }
       } else if (best.route.kind === "api") {
-        auth = await authenticate(s, req.headers["authorization"]);
+        auth = await authenticate(s, req.headers["authorization"], req.headers["x-org-id"]);
         const plan = planOf(s, auth.org.plan);
         const rl = await s.limiter.hit(`org:${auth.orgId}`, plan.apiRps, 1);
         if (!rl.allowed) {

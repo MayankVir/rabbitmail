@@ -114,7 +114,7 @@ export async function createWebhook(s: Services, a: Auth, body: unknown) {
 const DELIVERY_STATUSES = ["pending", "succeeded", "failed"] as const;
 
 /** Recent webhook delivery attempts, including the last error when one failed. */
-export async function listDeliveries(s: Services, a: Auth, q: { status?: string; limit: number }) {
+export async function listDeliveries(s: Services, a: Auth, q: { status?: string; limit: number; webhook_id?: string }) {
   requireNoInboxScope(a);
   if (q.status && !(DELIVERY_STATUSES as readonly string[]).includes(q.status)) {
     throw badRequest("status must be pending, succeeded or failed");
@@ -128,9 +128,10 @@ export async function listDeliveries(s: Services, a: Auth, q: { status?: string;
       WHERE w.org_id = $1::uuid
         AND ($2::uuid IS NULL OR cardinality(w.pod_ids) = 0 OR $2::uuid = ANY (w.pod_ids))
         AND ($3::text IS NULL OR d.status = $3)
+        AND ($5::uuid IS NULL OR w.id = $5::uuid)
       ORDER BY d.updated_at DESC
       LIMIT $4::int`,
-    [a.orgId, a.podId, q.status ?? null, q.limit],
+    [a.orgId, a.podId, q.status ?? null, q.limit, q.webhook_id && isUuid(q.webhook_id) ? q.webhook_id : null],
   );
   return {
     count: rows.length,

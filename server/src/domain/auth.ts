@@ -1,6 +1,7 @@
 import type { Services } from "../lib/services";
 import { forbidden, notFound, unauthorized } from "../lib/errors";
 import { sha256 } from "../lib/ids";
+import { SESSION_PREFIX, sessionAuth, userForSession, type Role } from "./users";
 
 export interface OrgRow {
   id: string;
@@ -15,17 +16,25 @@ export interface OrgRow {
 export interface Auth {
   org: OrgRow;
   orgId: string;
-  keyId: string;
+  /** The API key used, or null for a signed-in console user / internal job. */
+  keyId: string | null;
   /** Set when the key is scoped to a pod. */
   podId: string | null;
   /** Set when the key is scoped to one inbox (internal uuid + address). */
   inboxId: string | null;
   inboxAddress: string | null;
+  /** Set when a console user (not an API key) is calling. */
+  user?: { id: string; username: string; isSuperadmin: boolean; role: Role };
 }
 
-export async function authenticate(s: Services, header: string | undefined | null): Promise<Auth> {
+export async function authenticate(s: Services, header: string | undefined | null, orgHeader?: string): Promise<Auth> {
   const m = header?.match(/^Bearer\s+(\S+)$/i);
   const key = m?.[1] ?? (header && !header.includes(" ") ? header : null);
+  if (key?.startsWith(SESSION_PREFIX)) {
+    const user = await userForSession(s, key);
+    if (!user) throw unauthorized("Session expired or signed out");
+    return sessionAuth(s, user, orgHeader);
+  }
   if (!key || !key.startsWith("rm_")) throw unauthorized();
   const row = await s.db.one<any>(
     `SELECT k.id AS key_id, k.pod_id, k.inbox_id, i.address AS inbox_address, to_jsonb(o) AS org

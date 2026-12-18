@@ -8,6 +8,12 @@ import {
   ActivityIcon,
   BarChart3Icon,
   BoxesIcon,
+  Building2Icon,
+  CheckIcon,
+  ChevronsUpDownIcon,
+  CrownIcon,
+  PlusIcon,
+  UsersIcon,
   GlobeIcon,
   InboxIcon,
   KeyRoundIcon,
@@ -27,23 +33,28 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useApiData, useSession } from "@/components/session";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { canManage, useApiData, useMe, useRole, useSession } from "@/components/session";
+import { isUserSession } from "@/lib/api";
 import type { Organization } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const NAV = [
-  { href: "/overview", label: "Overview", icon: LayoutDashboardIcon },
-  { href: "/api-keys", label: "API keys", icon: KeyRoundIcon },
-  { href: "/domains", label: "Domains", icon: GlobeIcon },
-  { href: "/activity", label: "Events", icon: ActivityIcon },
-  { href: "/errors", label: "Errors", icon: TriangleAlertIcon },
-  { href: "/analytics", label: "Telemetry", icon: BarChart3Icon },
-  { href: "/inboxes", label: "Inboxes", icon: InboxIcon },
-  { href: "/mail", label: "Mail", icon: MailOpenIcon },
-  { href: "/webhooks", label: "Webhooks", icon: WebhookIcon },
-  { href: "/lists", label: "Lists & suppressions", icon: ShieldBanIcon },
-  { href: "/pods", label: "Pods", icon: BoxesIcon },
-  { href: "/configuration", label: "Configuration", icon: SettingsIcon },
+type Access = "all" | "manager" | "superadmin" | "user-manager";
+const NAV: { href: string; label: string; icon: typeof MailOpenIcon; access: Access }[] = [
+  { href: "/overview", label: "Overview", icon: LayoutDashboardIcon, access: "all" },
+  { href: "/mail", label: "Mail", icon: MailOpenIcon, access: "all" },
+  { href: "/inboxes", label: "Inboxes", icon: InboxIcon, access: "all" },
+  { href: "/domains", label: "Domains", icon: GlobeIcon, access: "all" },
+  { href: "/activity", label: "Events", icon: ActivityIcon, access: "all" },
+  { href: "/errors", label: "Errors", icon: TriangleAlertIcon, access: "all" },
+  { href: "/analytics", label: "Telemetry", icon: BarChart3Icon, access: "all" },
+  { href: "/api-keys", label: "API keys", icon: KeyRoundIcon, access: "manager" },
+  { href: "/webhooks", label: "Webhooks", icon: WebhookIcon, access: "manager" },
+  { href: "/lists", label: "Lists & suppressions", icon: ShieldBanIcon, access: "all" },
+  { href: "/pods", label: "Pods", icon: BoxesIcon, access: "all" },
+  { href: "/settings", label: "Organization", icon: UsersIcon, access: "all" },
+  { href: "/admin", label: "All organizations", icon: CrownIcon, access: "superadmin" },
+  { href: "/configuration", label: "Plan limits", icon: SettingsIcon, access: "superadmin" },
 ];
 
 function Brand() {
@@ -59,13 +70,23 @@ function Brand() {
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const { session } = useSession();
+  const role = useRole();
+  const items = NAV.filter((n) => {
+    if (n.access === "all") return true;
+    if (n.access === "manager") return canManage(role);
+    // Superadmin pages: signed-in superadmins, or API-key sessions (which can still paste the admin token).
+    return role === "superadmin" || (!isUserSession(session) && n.href === "/configuration");
+  });
   return (
     <nav className="flex flex-col gap-0.5" aria-label="Main">
-      {NAV.map(({ href, label, icon: Icon }) => {
+      {items.map(({ href, label, icon: Icon }, i) => {
+        const firstAdmin = items[i].access === "superadmin" && items[i - 1]?.access !== "superadmin";
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
+          <div key={href}>
+          {firstAdmin ? <p className="mt-3 mb-1 px-2.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Platform</p> : null}
           <Link
-            key={href}
             href={href}
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
@@ -77,9 +98,91 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             <Icon className={cn("size-4 shrink-0", active && "text-brand")} />
             {label}
           </Link>
+          </div>
         );
       })}
     </nav>
+  );
+}
+
+/** Top-left organization picker. Console users see every org they belong to (superadmins see all). */
+function OrgSwitcher({ onSwitch }: { onSwitch?: () => void }) {
+  const { session, switchOrg } = useSession();
+  const { data: me } = useMe();
+  const { data: org } = useApiData<Organization>("/v0/organizations");
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  if (!isUserSession(session)) return null;
+  const orgs = me?.organizations ?? [];
+  const current = orgs.find((o) => o.organization_id === session?.orgId);
+  const shown = q ? orgs.filter((o) => o.name.toLowerCase().includes(q.toLowerCase())) : orgs;
+  const mine = shown.filter((o) => o.role !== "superadmin");
+  const others = shown.filter((o) => o.role === "superadmin");
+  const item = (o: (typeof orgs)[number]) => (
+    <DropdownMenuItem
+      key={o.organization_id}
+      onSelect={() => {
+        switchOrg(o.organization_id);
+        try {
+          localStorage.setItem("rabbitmail.lastOrg", o.organization_id);
+        } catch {
+          /* ignore */
+        }
+        onSwitch?.();
+        router.push("/overview");
+      }}
+      className="gap-2"
+    >
+      <Building2Icon className="size-4 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate">{o.name}</span>
+      {o.organization_id === session?.orgId ? <CheckIcon className="size-4 text-brand" /> : <span className="text-[11px] text-muted-foreground capitalize">{o.role === "superadmin" ? "" : o.role}</span>}
+    </DropdownMenuItem>
+  );
+  return (
+    <DropdownMenu onOpenChange={(open) => !open && setQ("")}>
+      <DropdownMenuTrigger asChild>
+        <button className="flex w-full items-center gap-2 rounded-md border border-sidebar-border bg-background px-2.5 py-2 text-left text-sm transition-colors hover:bg-sidebar-accent">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-semibold uppercase">
+            {(current?.name ?? org?.name ?? "?").slice(0, 1)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{current?.name ?? org?.name ?? "Select organization"}</span>
+            <span className="block truncate text-[11px] text-muted-foreground capitalize">
+              {org?.plan ?? ""}
+              {current?.role ? ` · ${current.role}` : ""}
+            </span>
+          </span>
+          <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64">
+        {orgs.length > 6 ? (
+          <div className="p-1">
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => e.stopPropagation()}
+              placeholder="Find organization…"
+              className="h-8 w-full rounded-md border border-border bg-transparent px-2 text-sm outline-none focus:border-ring"
+            />
+          </div>
+        ) : null}
+        {mine.length ? <DropdownMenuLabel className="text-xs text-muted-foreground">Your organizations</DropdownMenuLabel> : null}
+        {mine.map(item)}
+        {others.length ? (
+          <>
+            {mine.length ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuLabel className="text-xs text-muted-foreground">All organizations (superadmin)</DropdownMenuLabel>
+            <div className="max-h-64 overflow-y-auto">{others.map(item)}</div>
+          </>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => (onSwitch?.(), router.push("/settings?new=1"))} className="gap-2">
+          <PlusIcon className="size-4" /> New organization
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -93,10 +196,10 @@ function OrgFooter() {
       <div className="px-2">
         {org ? (
           <>
-            <p className="truncate text-sm font-medium">{org.name}</p>
+            <p className="truncate text-sm font-medium">{session?.user ? session.user.username : org.name}</p>
             <div className="mt-1 flex items-center gap-2">
               <Badge variant="outline" className="font-mono text-[11px] capitalize">
-                {org.plan}
+                {session?.user ? (session.user.is_superadmin ? "superadmin" : "user") : org.plan}
               </Badge>
               <span className="truncate font-mono text-[11px] text-muted-foreground">{session?.baseUrl.replace(/^https?:\/\//, "")}</span>
             </div>
@@ -147,13 +250,24 @@ function SuspensionBanner() {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { session, ready } = useSession();
+  const { session, ready, signOut, switchOrg } = useSession();
+  const { data: me, error: meError } = useMe();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     if (ready && !session) router.replace("/login");
   }, [ready, session, router]);
+
+  // An expired session signs out; a session whose org was removed falls back to the first one left.
+  useEffect(() => {
+    if ((meError as { status?: number } | undefined)?.status === 401) signOut();
+  }, [meError, signOut]);
+  useEffect(() => {
+    if (!me || !session) return;
+    const ids = me.organizations.map((o) => o.organization_id);
+    if (ids.length && (!session.orgId || !ids.includes(session.orgId))) switchOrg(ids[0]);
+  }, [me, session, switchOrg]);
 
   if (!ready || !session) {
     return (
@@ -166,8 +280,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-sidebar-border bg-sidebar p-3 lg:flex">
-        <div className="space-y-5">
+        <div className="min-h-0 space-y-4 overflow-y-auto">
           <Brand />
+          <OrgSwitcher />
           <NavLinks />
         </div>
         <OrgFooter />
@@ -184,6 +299,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="space-y-5">
                 <SheetTitle className="sr-only">Navigation</SheetTitle>
                 <Brand />
+                <OrgSwitcher onSwitch={() => setMenuOpen(false)} />
                 <NavLinks onNavigate={() => setMenuOpen(false)} />
               </div>
               <OrgFooter />

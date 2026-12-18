@@ -147,7 +147,9 @@ async function main() {
   }
   const stateFile = join(DIR, "local.json");
   let state: { api_key?: string; organization_id?: string } = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
-  if (!state.api_key) {
+  // Only for the local database. With RM_DATABASE_URL (production) the container disk is wiped on every
+  // deploy, so this used to create a new empty "Local Dev" organization on each start.
+  if (!state.api_key && !databaseUrl) {
     const r = await createOrganization(s, { name: "Local Dev", plan: "startup" });
     state = { api_key: r.api_key, organization_id: r.organization.organization_id };
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
@@ -191,10 +193,10 @@ async function main() {
     res.writeHead(out.status, out.headers).end(out.body);
   }).listen(PORT, () => {
     console.log(`\nRabbitMail API  http://localhost:${PORT}`);
-    console.log(`Database        ${databaseUrl ? "Supabase (RM_DATABASE_URL)" : "local"}`);
+    console.log(`Database        ${databaseUrl ? "Postgres (RM_DATABASE_URL)" : "local"}`);
     console.log(`SES             ${useAws ? `real (${config.region})` : "simulated"}`);
     console.log(`Shared domain   ${config.sharedDomain}`);
-    console.log(`API key         ${state.api_key}`);
+    if (state.api_key) console.log(`API key         ${state.api_key}`);
     console.log(`Admin token     ${ADMIN}\n`);
   });
 }

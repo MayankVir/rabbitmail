@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader, toastError } from "@/components/common";
-import { useApiData, useSession } from "@/components/session";
+import { useApiData, useRole, useSession } from "@/components/session";
 import { request } from "@/lib/api";
 import type { Organization, PlanLimits } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
@@ -38,8 +38,13 @@ export default function ConfigurationPage() {
   const { data: org } = useApiData<Organization>("/v0/organizations");
   const [token, setToken] = useState("");
   const [input, setInput] = useState("");
-  const [plans, setPlans] = useState<PlanLimits[] | null>(null);
-  const [draft, setDraft] = useState<Draft>({});
+  const role = useRole();
+  // A signed-in superadmin's session works on admin routes, so no token is needed.
+  const { data: saData, mutate: saMutate } = useApiData<{ plans: PlanLimits[] }>(role === "superadmin" ? "/admin/limits" : null);
+  const [loaded, setPlans] = useState<PlanLimits[] | null>(null);
+  const [edits, setDraft] = useState<Draft>({});
+  const plans = loaded ?? saData?.plans ?? null;
+  const draft: Draft = Object.keys(edits).length ? edits : plans ? toDraft(plans) : {};
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -84,9 +89,10 @@ export default function ConfigurationPage() {
     }
     setSaving(true);
     try {
-      const r = await request<{ plans: PlanLimits[] }>({ baseUrl: session.baseUrl, apiKey: token }, "/admin/limits", { method: "PATCH", body: { plans: body } });
+      const r = await request<{ plans: PlanLimits[] }>({ baseUrl: session.baseUrl, apiKey: token || session.apiKey }, "/admin/limits", { method: "PATCH", body: { plans: body } });
       setPlans(r.plans);
       setDraft(toDraft(r.plans));
+      saMutate(r, { revalidate: false });
       toast.success("Limits saved. They apply immediately.");
     } catch (err) {
       toastError(err);
@@ -111,7 +117,7 @@ export default function ConfigurationPage() {
       />
 
       {!plans ? (
-        loading ? (
+        loading || role === "superadmin" ? (
           <Skeleton className="h-48 w-full" />
         ) : (
           <Card className="max-w-lg">
@@ -174,7 +180,7 @@ export default function ConfigurationPage() {
                             aria-label={`${p.plan} ${f.label}`}
                             placeholder={f.required ? "" : "No limit"}
                             value={draft[p.plan]?.[f.key] ?? ""}
-                            onChange={(e) => setDraft((d) => ({ ...d, [p.plan]: { ...d[p.plan], [f.key]: e.target.value } }))}
+                            onChange={(e) => setDraft({ ...draft, [p.plan]: { ...draft[p.plan], [f.key]: e.target.value } })}
                             className="h-8 w-28 font-mono"
                           />
                         </TableCell>
@@ -188,7 +194,7 @@ export default function ConfigurationPage() {
             <ul className="mt-4 space-y-1 text-xs text-muted-foreground">
               <li>Changes apply immediately to new requests. Nothing already created is removed if you lower a limit.</li>
               <li>Amazon SES caps the whole account at its own daily and per-second quotas, shared by every organization, whatever is set here.</li>
-              <li>Move an organization between plans with the admin API: PATCH /admin/organizations/&#123;id&#125;.</li>
+              <li>Move an organization between plans on the All organizations page.</li>
             </ul>
           </CardContent>
         </Card>

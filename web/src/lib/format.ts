@@ -33,3 +33,25 @@ export function initials(address: string): string {
   const parts = name.split(" ").filter(Boolean);
   return ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
 }
+
+/** Split `Name <addr@x>` into its parts. A bare address has no name. */
+export function parseAddress(raw: string): { name: string | null; address: string } {
+  const m = raw.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
+  if (m) return { name: m[1].trim() || null, address: m[2].trim().toLowerCase() };
+  return { name: null, address: raw.trim().toLowerCase() };
+}
+
+/** Display name if there is one, otherwise the address. */
+export const displayName = (raw: string) => {
+  const p = parseAddress(raw);
+  return p.name ?? p.address;
+};
+
+/** Short time for lists: time today, weekday this week, date otherwise. */
+export function shortTime(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (now.getTime() - d.getTime() < 6 * 86400_000) return d.toLocaleDateString(undefined, { weekday: "short" });
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}

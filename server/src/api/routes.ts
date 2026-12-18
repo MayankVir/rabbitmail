@@ -3,7 +3,8 @@ import { Router, type Ctx } from "./router";
 import { qBool, qDate, qInt, qList, qOptBool } from "../lib/validate";
 import { badRequest, notFound } from "../lib/errors";
 import { listLimits, updateLimits } from "../domain/limits";
-import { getOrganization, createOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
+import { getOrganization, createOrganization, suspendOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
+import { requireOrgKey } from "../domain/auth";
 import { createApiKey, deleteApiKey, listApiKeys, rotateApiKey } from "../domain/apiKeys";
 import { createPod, deletePod, getPod, listPods } from "../domain/pods";
 import {
@@ -42,6 +43,53 @@ import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
 import { handleSnsPost } from "../domain/sns";
 import { publishDomainDns } from "../domain/spaceship";
+import {
+  addMember,
+  adminCreateUser,
+  adminDeleteOrganization,
+  adminListOrganizations,
+  adminListUsers,
+  changePassword,
+  createOwnedOrganization,
+  listMembers,
+  login,
+  logout,
+  me,
+  removeMember,
+  requireManager,
+  signup,
+  signupEnabled,
+  updateMember,
+} from "../domain/users";
+
+/** Routes a console user with the member role may not call. API keys are unaffected. */
+const MANAGER_ONLY: [string, string][] = [
+  ["GET", "/v0/api-keys"],
+  ["POST", "/v0/api-keys"],
+  ["POST", "/v0/api-keys/:id/rotate"],
+  ["DELETE", "/v0/api-keys/:id"],
+  ["POST", "/v0/pods"],
+  ["DELETE", "/v0/pods/:pod"],
+  ["POST", "/v0/pods/:pod/domains"],
+  ["POST", "/v0/domains"],
+  ["POST", "/v0/domains/bulk"],
+  ["DELETE", "/v0/domains/:id"],
+  ["POST", "/v0/domains/:id/verify"],
+  ["POST", "/v0/domains/:id/publish-dns"],
+  ["POST", "/v0/inboxes"],
+  ["DELETE", "/v0/inboxes/:inbox"],
+  ["GET", "/v0/webhooks"],
+  ["POST", "/v0/webhooks"],
+  ["GET", "/v0/webhooks/:id"],
+  ["PATCH", "/v0/webhooks/:id"],
+  ["DELETE", "/v0/webhooks/:id"],
+  ["POST", "/v0/lists"],
+  ["DELETE", "/v0/lists/:id"],
+  ["DELETE", "/v0/suppressions/:address"],
+  ["PATCH", "/v0/organizations"],
+  ["POST", "/v0/members"],
+  ["PATCH", "/v0/members/:user"],
+];
 
 const listQuery = (q: Ctx["query"]): ListQuery => ({
   limit: qInt(q.limit, 20, 1, 100, "limit"),
@@ -126,6 +174,7 @@ export function buildRouter(): Router {
   r.post("/mcp", mcpHandler(() => r));
 
   /* ---------------- admin (platform operator) ---------------- */
+  r.admin("GET", "/admin/organizations", async (c) => adminListOrganizations(c.s));
   r.admin("POST", "/admin/organizations", async (c) => {
     const b = (c.json ?? {}) as any;
     if (!b.name) throw badRequest("name is required");
@@ -133,8 +182,16 @@ export function buildRouter(): Router {
   });
   r.admin("PATCH", "/admin/organizations/:org", async (c) => {
     const b = (c.json ?? {}) as any;
-    return updateOrganization(c.s, c.params.org, { plan: b.plan, contact_email: b.email ?? b.contact_email });
+    return updateOrganization(c.s, c.params.org, { name: b.name, plan: b.plan, contact_email: b.email ?? b.contact_email });
   });
+  r.admin("DELETE", "/admin/organizations/:org", async (c) => adminDeleteOrganization(c.s, c.params.org));
+  r.admin("POST", "/admin/organizations/:org/suspend", async (c) => {
+    const b = (c.json ?? {}) as any;
+    await suspendOrganization(c.s, c.params.org, typeof b.reason === "string" && b.reason ? b.reason.slice(0, 200) : "suspended by administrator");
+    return { suspended: true };
+  });
+  r.admin("GET", "/admin/users", async (c) => adminListUsers(c.s));
+  r.admin("POST", "/admin/users", async (c) => adminCreateUser(c.s, c.json));
   r.admin("POST", "/admin/domains/:id/unsuspend", async (c) => {
     if (!(await unsuspendDomain(c.s, c.params.id))) throw notFound("Domain");
     return { unsuspended: true };
@@ -149,8 +206,28 @@ export function buildRouter(): Router {
   r.admin("GET", "/admin/limits", async (c) => listLimits(c.s));
   r.admin("PATCH", "/admin/limits", async (c) => updateLimits(c.s, c.json));
 
+  /* ---------------- console sign-in ---------------- */
+  r.public("GET", "/auth/config", async () => ({ signup: signupEnabled() }));
+  r.public("POST", "/auth/signup", async (c) => signup(c.s, c.json));
+  r.public("POST", "/auth/login", async (c) =>
+    login(c.s, c.json, (c.req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || c.req.headers["x-real-ip"]),
+  );
+  r.public("POST", "/auth/logout", async (c) => logout(c.s, c.req.headers["authorization"]));
+  r.public("GET", "/auth/me", async (c) => me(c.s, c.req.headers["authorization"]));
+  r.public("POST", "/auth/password", async (c) => changePassword(c.s, c.req.headers["authorization"], c.json));
+  r.public("POST", "/auth/organizations", async (c) => createOwnedOrganization(c.s, c.req.headers["authorization"], c.json));
+
   /* ---------------- organization & keys ---------------- */
   r.get("/v0/organizations", (c) => getOrganization(c.s, c.auth));
+  r.patch("/v0/organizations", (c) => {
+    requireOrgKey(c.auth);
+    const b = (c.json ?? {}) as any;
+    return updateOrganization(c.s, c.auth.orgId, { name: b.name, contact_email: b.contact_email });
+  });
+  r.get("/v0/members", (c) => listMembers(c.s, c.auth));
+  r.post("/v0/members", (c) => addMember(c.s, c.auth, c.json));
+  r.patch("/v0/members/:user", (c) => updateMember(c.s, c.auth, c.params.user, c.json));
+  r.delete("/v0/members/:user", (c) => removeMember(c.s, c.auth, c.params.user));
   r.get("/v0/api-keys", (c) => listApiKeys(c.s, c.auth));
   r.post("/v0/api-keys", async (c) => ({ status: 201, body: await createApiKey(c.s, c.auth, c.json) }));
   r.post("/v0/api-keys/:id/rotate", (c) => rotateApiKey(c.s, c.auth, c.params.id));
@@ -251,7 +328,7 @@ export function buildRouter(): Router {
   r.patch("/v0/webhooks/:id", (c) => updateWebhook(c.s, c.auth, c.params.id, c.json));
   r.delete("/v0/webhooks/:id", (c) => deleteWebhook(c.s, c.auth, c.params.id));
   r.get("/v0/webhook-deliveries", (c) =>
-    listDeliveries(c.s, c.auth, { status: c.query.status || undefined, limit: qInt(c.query.limit, 50, 1, 200, "limit") }),
+    listDeliveries(c.s, c.auth, { status: c.query.status || undefined, webhook_id: c.query.webhook_id || undefined, limit: qInt(c.query.limit, 50, 1, 200, "limit") }),
   );
   r.get("/v0/events", async (c) =>
     listActivity(c.s, await resolveScope(c.s, c.auth, {}), {
@@ -271,5 +348,6 @@ export function buildRouter(): Router {
   metricsRoutes(r, "/v0", () => ({}));
   metricsRoutes(r, "/v0/inboxes/:inbox", (c) => ({ inbox: c.params.inbox }));
 
+  for (const [method, path] of MANAGER_ONLY) r.guard(method, path, (c) => requireManager(c.auth));
   return r;
 }

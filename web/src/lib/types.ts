@@ -25,7 +25,45 @@ export interface Organization {
   inbox_count: number;
   domain_count: number;
   pod_count: number;
+  contact_email: string | null;
+  /** Caller's role: owner/admin/member/superadmin for console users, api_key for keys. */
+  role?: string;
   created_at: string;
+}
+
+export interface Member {
+  user_id: string;
+  username: string;
+  email: string | null;
+  role: "owner" | "admin" | "member";
+  joined_at: string;
+}
+
+export interface AdminOrganization {
+  organization_id: string;
+  name: string;
+  plan: string;
+  contact_email: string | null;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  domain_count: number;
+  inbox_count: number;
+  member_count: number;
+  api_key_count: number;
+  sent_24h: number;
+  received_24h: number;
+  owners: string[];
+  created_at: string;
+}
+
+export interface AdminUser {
+  user_id: string;
+  username: string;
+  email: string | null;
+  is_superadmin: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  organizations: { organization_id: string; name: string; role: string }[];
 }
 
 export interface Inbox {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { EyeIcon, EyeOffIcon, Loader2Icon, PlusIcon, Trash2Icon, WebhookIcon } from "lucide-react";
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, Loader2Icon, PencilIcon, PlusIcon, Trash2Icon, WebhookIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,8 +13,144 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfirmDelete, CopyButton, EmptyState, PageHeader, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
-import { WEBHOOK_EVENT_TYPES, type Inbox, type Webhook } from "@/lib/types";
+import { WEBHOOK_EVENT_TYPES, type Inbox, type Webhook, type WebhookDelivery } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+function EditWebhookDialog({ webhook, onSaved }: { webhook: Webhook; onSaved: () => void }) {
+  const api = useApi();
+  const { data: inboxes } = useApiData<{ inboxes: Inbox[] }>("/v0/inboxes?limit=100");
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState(webhook.url);
+  const [types, setTypes] = useState<string[]>(webhook.event_types);
+  const [inboxIds, setInboxIds] = useState<string[]>(webhook.inbox_ids);
+  const [busy, setBusy] = useState(false);
+  const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const options = Array.from(new Set([...(inboxes?.inboxes.map((i) => i.inbox_id) ?? []), ...webhook.inbox_ids]));
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) {
+          setUrl(webhook.url);
+          setTypes(webhook.event_types);
+          setInboxIds(webhook.inbox_ids);
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="Edit endpoint" className="text-muted-foreground">
+          <PencilIcon />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-lg">
+        <form
+          className="space-y-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!types.length) return toast.error("Pick at least one event type");
+            if (inboxIds.length > 10) return toast.error("A webhook can filter on at most 10 inboxes");
+            const add = inboxIds.filter((i) => !webhook.inbox_ids.includes(i));
+            const remove = webhook.inbox_ids.filter((i) => !inboxIds.includes(i));
+            setBusy(true);
+            try {
+              await api(`/v0/webhooks/${webhook.webhook_id}`, {
+                method: "PATCH",
+                body: {
+                  ...(url.trim() !== webhook.url ? { url: url.trim() } : {}),
+                  event_types: types,
+                  ...(add.length ? { add_inbox_ids: add } : {}),
+                  ...(remove.length ? { remove_inbox_ids: remove } : {}),
+                },
+              });
+              toast.success("Endpoint updated");
+              setOpen(false);
+              onSaved();
+            } catch (err) {
+              toastError(err);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Edit endpoint</DialogTitle>
+            <DialogDescription>The signing secret stays the same.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor={`url-${webhook.webhook_id}`}>Endpoint URL</Label>
+            <Input id={`url-${webhook.webhook_id}`} type="url" value={url} onChange={(e) => setUrl(e.target.value)} required className="font-mono text-sm" />
+          </div>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Events</legend>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {WEBHOOK_EVENT_TYPES.map((t) => (
+                <label key={t} className="flex items-center gap-2 font-mono text-xs">
+                  <Checkbox checked={types.includes(t)} onCheckedChange={() => setTypes((x) => toggle(x, t))} />
+                  {t}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {options.length ? (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Only these inboxes</legend>
+              <p className="text-xs text-muted-foreground">Leave all unchecked to receive events from every inbox.</p>
+              <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-md border border-border p-2">
+                {options.map((i) => (
+                  <label key={i} className="flex items-center gap-2 font-mono text-xs">
+                    <Checkbox checked={inboxIds.includes(i)} onCheckedChange={() => setInboxIds((x) => toggle(x, i))} />
+                    {i}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+          <DialogFooter>
+            <Button type="submit" disabled={busy}>
+              {busy ? <Loader2Icon className="animate-spin" /> : null}
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Deliveries({ webhookId }: { webhookId: string }) {
+  const [open, setOpen] = useState(false);
+  const { data, isLoading } = useApiData<{ deliveries: WebhookDelivery[] }>(open ? `/v0/webhook-deliveries?webhook_id=${webhookId}&limit=25` : null, { refreshInterval: open ? 15_000 : 0 });
+  return (
+    <div>
+      <button onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+        <ChevronDownIcon className={cn("size-3.5 transition-transform", open && "rotate-180")} /> Recent deliveries
+      </button>
+      {open ? (
+        isLoading ? (
+          <Skeleton className="mt-2 h-16 w-full" />
+        ) : !data?.deliveries.length ? (
+          <p className="mt-2 text-xs text-muted-foreground">No deliveries yet.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-border rounded-md border border-border text-xs">
+            {data.deliveries.map((d) => (
+              <li key={d.delivery_id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5">
+                <StatusBadge status={d.status} />
+                <span className="font-mono">{d.event_type ?? "event"}</span>
+                <span className="text-muted-foreground">attempt {d.attempt}</span>
+                {d.last_status_code ? <span className="font-mono text-muted-foreground">HTTP {d.last_status_code}</span> : null}
+                {d.last_error ? <span className="min-w-0 truncate text-destructive">{d.last_error}</span> : null}
+                <span className="ml-auto text-muted-foreground">{timeAgo(d.updated_at)}</span>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : null}
+    </div>
+  );
+}
 
 function CreateWebhookDialog({ onCreated }: { onCreated: () => void }) {
   const api = useApi();
@@ -156,6 +292,7 @@ export default function WebhooksPage() {
                     />
                     {w.enabled ? "Enabled" : "Disabled"}
                   </label>
+                  <EditWebhookDialog webhook={w} onSaved={() => mutate()} />
                   <ConfirmDelete
                     title="Delete this endpoint?"
                     description="Pending deliveries to it are dropped."
@@ -179,6 +316,7 @@ export default function WebhooksPage() {
                 </div>
                 {w.inbox_ids.length ? <p className="font-mono text-xs text-muted-foreground">{w.inbox_ids.join(", ")}</p> : null}
                 <Secret value={w.secret} />
+                <Deliveries webhookId={w.webhook_id} />
               </CardContent>
             </Card>
           ))}

@@ -1,9 +1,25 @@
-/** Browser client for the RabbitMail API. The session (API URL + key) lives in localStorage. */
+/** Browser client for the RabbitMail API. The session lives in localStorage. */
+
+export interface SessionUser {
+  user_id: string;
+  username: string;
+  email: string | null;
+  is_superadmin: boolean;
+}
 
 export interface Session {
   baseUrl: string;
+  /** Either a console session token (rms_…) or an API key (rm_…). */
   apiKey: string;
+  /** Console users only: the organization being viewed, sent as X-Org-Id. */
+  orgId?: string | null;
+  user?: SessionUser | null;
 }
+
+export const isUserSession = (s: Session | null | undefined) => !!s?.apiKey.startsWith("rms_");
+
+/** Changes whenever the credential or the selected organization does, so cached data never crosses orgs. */
+export const sessionScope = (s: Session) => `${s.apiKey}|${s.orgId ?? ""}`;
 
 const STORAGE_KEY = "rabbitmail.session";
 
@@ -41,6 +57,7 @@ export async function request<T>(session: Session, path: string, init: { method?
     method: init.method ?? "GET",
     headers: {
       authorization: `Bearer ${session.apiKey}`,
+      ...(session.orgId ? { "x-org-id": session.orgId } : {}),
       ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
       ...init.headers,
     },

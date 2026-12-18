@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import useSWR, { type SWRConfiguration } from "swr";
-import { enc, loadSession, request, saveSession, type Session } from "@/lib/api";
+import { enc, isUserSession, loadSession, request, saveSession, sessionScope, type Session } from "@/lib/api";
 import type { Inbox } from "@/lib/types";
 
 interface Ctx {
@@ -10,6 +10,8 @@ interface Ctx {
   ready: boolean;
   signIn(s: Session): void;
   signOut(): void;
+  /** Console users: switch the organization being viewed. */
+  switchOrg(orgId: string): void;
 }
 
 const SessionContext = createContext<Ctx | null>(null);
@@ -44,10 +46,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     notify();
   }, []);
   const signOut = useCallback(() => {
+    const current = loadSession();
+    if (current && isUserSession(current)) request(current, "/auth/logout", { method: "POST" }).catch(() => undefined);
     saveSession(null);
     notify();
   }, []);
-  const value = useMemo(() => ({ session, ready, signIn, signOut }), [session, ready, signIn, signOut]);
+  const switchOrg = useCallback((orgId: string) => {
+    const current = loadSession();
+    if (!current) return;
+    saveSession({ ...current, orgId });
+    notify();
+  }, []);
+  const value = useMemo(() => ({ session, ready, signIn, signOut, switchOrg }), [session, ready, signIn, signOut, switchOrg]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
@@ -72,7 +82,7 @@ export function useApi() {
 /** SWR keyed by API path; pass null to skip. */
 export function useApiData<T>(path: string | null, config?: SWRConfiguration<T>) {
   const { session } = useSession();
-  return useSWR<T>(session && path ? [session.baseUrl, session.apiKey, path] : null, ([, , p]: [string, string, string]) => request<T>(session!, p), {
+  return useSWR<T>(session && path ? [session.baseUrl, sessionScope(session), path] : null, ([, , p]: [string, string, string]) => request<T>(session!, p), {
     revalidateOnFocus: false,
     ...config,
   });
@@ -82,7 +92,7 @@ export function useApiData<T>(path: string | null, config?: SWRConfiguration<T>)
 export function useAllInboxes(config?: SWRConfiguration<Inbox[]>) {
   const { session } = useSession();
   return useSWR<Inbox[]>(
-    session ? [session.baseUrl, session.apiKey, "all-inboxes"] : null,
+    session ? [session.baseUrl, sessionScope(session), "all-inboxes"] : null,
     async () => {
       const all: Inbox[] = [];
       let token: string | null = null;
@@ -96,3 +106,33 @@ export function useAllInboxes(config?: SWRConfiguration<Inbox[]>) {
     { revalidateOnFocus: false, refreshInterval: 30_000, ...config },
   );
 }
+
+export interface MeOrg {
+  organization_id: string;
+  name: string;
+  plan: string;
+  role: "owner" | "admin" | "member" | "superadmin" | null;
+  suspended_at: string | null;
+}
+
+/** The signed-in console user and the organizations they can open. Null for API-key sessions. */
+export function useMe() {
+  const { session } = useSession();
+  return useSWR<{ user: NonNullable<Session["user"]>; organizations: MeOrg[] }>(
+    session && isUserSession(session) ? [session.baseUrl, session.apiKey, "/auth/me"] : null,
+    () => request(session!, "/auth/me"),
+    { revalidateOnFocus: false },
+  );
+}
+
+/** Role in the current organization: owner/admin/member/superadmin for users, "api_key" for key sessions. */
+export function useRole() {
+  const { session } = useSession();
+  const { data: me } = useMe();
+  if (!session) return null;
+  if (!isUserSession(session)) return "api_key" as const;
+  if (me?.user.is_superadmin) return "superadmin" as const;
+  return me?.organizations.find((o) => o.organization_id === session.orgId)?.role ?? null;
+}
+
+export const canManage = (role: ReturnType<typeof useRole>) => role !== null && role !== "member";

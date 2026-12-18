@@ -164,6 +164,39 @@ Permanent bounces on a domain are warned at 3%, 3.5%, 4%, and 4.5%. Sending from
 
 Each warning is an email sent through SES **from `alerts@` on the domain that crossed the threshold**, for example `alerts@outreach.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
 
+## Console users and organizations
+
+API keys (`rm_…`) are for agents and code. People sign in to the console with a username and password,
+and get a session token (`rms_…`, valid 30 days) that works on the same `/v0` routes.
+
+| Route | What it does |
+|---|---|
+| `POST /auth/signup` `{username, password, organization_name?, email?}` | Creates the user and an organization they own (free plan). Off when `RM_SIGNUP=closed`. |
+| `POST /auth/login` `{username, password}` | Returns `{token, user, organizations}`. 10 tries per username and 30 per IP every 15 minutes. |
+| `GET /auth/me` | The user and every organization they can open. |
+| `POST /auth/password` `{current_password, new_password}` | Changes the password and signs out other sessions. |
+| `POST /auth/logout` | Ends this session. |
+| `POST /auth/organizations` `{name}` | Creates another organization owned by the caller. |
+
+A session acts on one organization at a time. Send `X-Org-Id: <organization_id>`; without it the
+user's first organization is used. An organization the user does not belong to answers 404.
+
+Roles per organization: **owner** (everything), **admin** (everything except changing owners),
+**member** (reads and sends mail; cannot manage API keys, webhooks, domains, inboxes, lists or members: 403).
+
+| Route | |
+|---|---|
+| `PATCH /v0/organizations` `{name?, contact_email?}` | Rename, or set the main email that gets bounce and suspension alerts. Plans cannot be changed here. |
+| `GET /v0/members` | Members and their roles. |
+| `POST /v0/members` `{username, role}` | Add an existing user. |
+| `PATCH /v0/members/{user_id}` `{role}` / `DELETE /v0/members/{user_id}` | Change a role or remove. The last owner cannot be removed. |
+
+A **superadmin** can open every organization and call the `/admin` routes with their session, as well as
+with the `RM_ADMIN_TOKEN`: `GET /admin/organizations` (all orgs with counts), `PATCH /admin/organizations/{id}`
+`{name?, plan?, contact_email?}`, `POST /admin/organizations/{id}/suspend`, `DELETE /admin/organizations/{id}`
+(only when it has no domains, inboxes or messages), `GET /admin/users`, and
+`POST /admin/users` `{username, password, email?, is_superadmin?, organization_id?, role?}`.
+
 ## MCP
 
 MCP is `POST /mcp`. It is stateless JSON-RPC 2.0. There is no session. Use the same `Authorization` header as the REST API. Each tool runs the matching REST route, so limits and idempotency are the same.

@@ -51,7 +51,7 @@ export async function getOrganization(s: Services, a: Auth) {
             (SELECT count(*) FROM pods WHERE org_id = $1::uuid)::int AS pod_count`,
     [a.orgId],
   );
-  return serializeOrg(s, a.org, counts ?? {});
+  return { ...serializeOrg(s, a.org, counts ?? {}), role: a.user ? (a.user.isSuperadmin ? "superadmin" : a.user.role) : "api_key" };
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -63,17 +63,21 @@ export function normalizeEmail(email: unknown): string | null {
   return email.trim().toLowerCase();
 }
 
-/** Admin: change an organization's plan and/or the contact email that receives its alerts. */
-export async function updateOrganization(s: Services, orgId: string, input: { plan?: string; contact_email?: string | null }) {
+/** Change an organization's name, plan and/or the contact email that receives its alerts. */
+export async function updateOrganization(s: Services, orgId: string, input: { name?: string; plan?: string; contact_email?: string | null }) {
   if (input.plan !== undefined && !s.config.plans[input.plan]) throw badRequest(`Unknown plan: ${input.plan}`);
+  if (input.name !== undefined && (typeof input.name !== "string" || !input.name.trim() || input.name.length > 100)) {
+    throw badRequest("name must be 1-100 characters");
+  }
   const email = input.contact_email === undefined ? undefined : normalizeEmail(input.contact_email);
   const o = await s.db.one<OrgRow>(
     `UPDATE organizations
         SET plan = coalesce($2, plan),
+            name = coalesce($5, name),
             contact_email = CASE WHEN $3::boolean THEN $4 ELSE contact_email END,
             updated_at = now()
       WHERE id = $1::uuid RETURNING *`,
-    [orgId, input.plan ?? null, email !== undefined, email ?? null],
+    [orgId, input.plan ?? null, email !== undefined, email ?? null, input.name?.trim() ?? null],
   );
   if (!o) throw notFound("Organization");
   return serializeOrg(s, o);
