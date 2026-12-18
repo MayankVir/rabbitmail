@@ -197,7 +197,8 @@ async function main() {
     console.log(`SES             ${useAws ? `real (${config.region})` : "simulated"}`);
     console.log(`Shared domain   ${config.sharedDomain}`);
     if (state.api_key) console.log(`API key         ${state.api_key}`);
-    console.log(`Admin token     ${ADMIN}\n`);
+    // Never print the real admin token: in production these lines go to the container logs.
+    console.log(`Admin token     ${databaseUrl ? "(set from RM_ADMIN_TOKEN)" : ADMIN}\n`);
   });
 }
 
