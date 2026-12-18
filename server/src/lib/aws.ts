@@ -170,10 +170,17 @@ export class SesMailer implements Mailer {
   }
 
   private async associate(tenant: string, arn: string) {
-    try {
-      await this.ses.send(new CreateTenantResourceAssociationCommand({ TenantName: tenant, ResourceArn: arn }));
-    } catch (e: any) {
-      if (e?.name !== "AlreadyExistsException") throw e;
+    // The SES control plane throttles at a few calls per second; back off and retry instead of failing.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.ses.send(new CreateTenantResourceAssociationCommand({ TenantName: tenant, ResourceArn: arn }));
+        return;
+      } catch (e: any) {
+        if (e?.name === "AlreadyExistsException") return;
+        const throttled = e?.name === "TooManyRequestsException" || /rate exceeded/i.test(String(e?.message));
+        if (!throttled || attempt >= 5) throw e;
+        await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      }
     }
   }
 }
