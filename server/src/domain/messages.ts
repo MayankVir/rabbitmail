@@ -583,18 +583,18 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   try {
     const tags: Record<string, string> = { rm_org: inbox.org_id, rm_inbox: inbox.id, rm_message: id };
     if (inbox.pod_id) tags.rm_pod = inbox.pod_id;
-    sesMessageId = (
-      await s.mailer.sendRaw({
-        from: inbox.address,
-        to: out.to,
-        cc: out.cc,
-        bcc: out.bcc,
-        raw,
-        configurationSet,
-        tags,
-        tenant: s.config.sesTenantsEnabled ? tenantName(inbox.org_id) : undefined,
-      })
-    ).sesMessageId;
+    const tenant = await sendingTenant(s, inbox);
+    const send = (t: string | undefined) =>
+      s.mailer.sendRaw({ from: inbox.address, to: out.to, cc: out.cc, bcc: out.bcc, raw, configurationSet, tags, tenant: t });
+    try {
+      sesMessageId = (await send(tenant)).sesMessageId;
+    } catch (e: any) {
+      // A tenant problem (missing, not associated, paused by SES) must not stop the org's mail:
+      // send once more without it and leave a trace for the operator.
+      if (!tenant || !/tenant/i.test(`${e?.name ?? ""} ${e?.message ?? ""}`)) throw e;
+      s.log("warn", "tenant send failed; sent without tenant", { tenant, error: String(e?.message ?? e) });
+      sesMessageId = (await send(undefined)).sesMessageId;
+    }
   } catch (e) {
     await s.db.tx(async (db) => {
       await db.exec("DELETE FROM messages WHERE id = $1::uuid", [id]);
@@ -634,4 +634,13 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
 function uniqueRefs(refs: string[]) {
   const seen = new Set<string>();
   return refs.filter((r) => r && !seen.has(r) && seen.add(r));
+}
+
+/** The SES tenant for a send: the domain's own tenant, or the org's tenant when tenants are on globally. */
+async function sendingTenant(s: Services, inbox: { org_id: string; domain_id: string | null }) {
+  if (inbox.domain_id) {
+    const d = await s.db.one<{ ses_tenant: string | null }>("SELECT ses_tenant FROM domains WHERE id = $1::uuid", [inbox.domain_id]);
+    if (d?.ses_tenant) return d.ses_tenant;
+  }
+  return s.config.sesTenantsEnabled ? tenantName(inbox.org_id) : undefined;
 }

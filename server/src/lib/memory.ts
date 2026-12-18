@@ -65,6 +65,11 @@ export class MemoryMailer implements Mailer {
   async ensureTenant(tenant: string) {
     this.tenants.add(tenant);
   }
+  async associateIdentity(tenant: string, domain: string) {
+    if (!this.tenants.has(tenant)) throw Object.assign(new Error("tenant not found"), { name: "NotFoundException" });
+    const i = this.identities.get(domain);
+    if (i) i.tenant = tenant;
+  }
   verify(domain: string) {
     const i = this.identities.get(domain);
     if (i) i.verified = true;

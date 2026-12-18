@@ -161,6 +161,10 @@ export class SesMailer implements Mailer {
     for (const arn of arns) await this.associate(tenant, arn);
   }
 
+  async associateIdentity(tenant: string, domain: string) {
+    await this.associate(tenant, this.identityArn(domain));
+  }
+
   private identityArn(domain: string) {
     return `arn:aws:ses:${this.opts.region}:${this.opts.accountId}:identity/${domain}`;
   }

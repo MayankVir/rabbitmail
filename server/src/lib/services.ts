@@ -41,6 +41,8 @@ export interface Mailer {
   getDomainIdentity(domain: string): Promise<DomainIdentityStatus>;
   deleteDomainIdentity(domain: string): Promise<void>;
   ensureTenant(tenant: string): Promise<void>;
+  /** Attach an existing domain identity to a tenant. Idempotent. */
+  associateIdentity(tenant: string, domain: string): Promise<void>;
 }
 
 /** A record from the events table (the transactional outbox). */

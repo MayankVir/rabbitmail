@@ -142,7 +142,11 @@ async function provision(
   if (existing) throw conflict("domain_exists", `${name} is already registered`);
 
   const key = generateDkimKey();
-  const tenant = s.config.sesTenantsEnabled && input.orgId ? tenantName(input.orgId) : undefined;
+  // New domains join the org's SES tenant when tenants are on globally, or when the org was already moved into one.
+  const orgOnTenant = input.orgId
+    ? !!(await s.db.one("SELECT 1 FROM domains WHERE org_id = $1::uuid AND ses_tenant IS NOT NULL LIMIT 1", [input.orgId]))
+    : false;
+  const tenant = (s.config.sesTenantsEnabled || orgOnTenant) && input.orgId ? tenantName(input.orgId) : undefined;
   if (tenant) await s.mailer.ensureTenant(tenant);
   try {
     await s.mailer.createDomainIdentity({
@@ -425,4 +429,29 @@ export async function checkPendingDomains(s: Services, limit = 50) {
     }
   }
   return rows.length;
+}
+
+/**
+ * Superadmin: put an organization in its own SES tenant ("org-<id>") and attach every domain it owns.
+ * Sends from those domains then carry the tenant, so SES tracks their reputation separately.
+ */
+export async function moveOrgToTenant(s: Services, orgId: string) {
+  if (!isUuid(orgId)) throw notFound("Organization");
+  const org = await s.db.one("SELECT id FROM organizations WHERE id = $1::uuid", [orgId]);
+  if (!org) throw notFound("Organization");
+  const tenant = tenantName(orgId);
+  await s.mailer.ensureTenant(tenant);
+  const domains = await s.db.query<{ id: string; name: string }>("SELECT id, name FROM domains WHERE org_id = $1::uuid ORDER BY name", [orgId]);
+  const failed: { domain: string; error: string }[] = [];
+  let moved = 0;
+  for (const d of domains) {
+    try {
+      await s.mailer.associateIdentity(tenant, d.name);
+      await s.db.exec("UPDATE domains SET ses_tenant = $2 WHERE id = $1::uuid", [d.id, tenant]);
+      moved++;
+    } catch (e: any) {
+      failed.push({ domain: d.name, error: String(e?.message ?? e) });
+    }
+  }
+  return { tenant, domains: domains.length, moved, failed };
 }

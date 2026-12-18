@@ -13,6 +13,7 @@ import {
   deleteDomain,
   ensureSharedDomain,
   getDomainRow,
+  moveOrgToTenant,
   listDomains,
   serializeDomain,
   verifyDomain,
@@ -190,6 +191,7 @@ export function buildRouter(): Router {
     await suspendOrganization(c.s, c.params.org, typeof b.reason === "string" && b.reason ? b.reason.slice(0, 200) : "suspended by administrator");
     return { suspended: true };
   });
+  r.admin("POST", "/admin/organizations/:org/ses-tenant", async (c) => moveOrgToTenant(c.s, c.params.org));
   r.admin("GET", "/admin/users", async (c) => adminListUsers(c.s));
   r.admin("POST", "/admin/users", async (c) => adminCreateUser(c.s, c.json));
   r.admin("POST", "/admin/domains/:id/unsuspend", async (c) => {
