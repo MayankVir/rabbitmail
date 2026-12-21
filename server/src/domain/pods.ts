@@ -84,7 +84,7 @@ export async function resolvePod(s: Services, a: Auth, body: unknown) {
   const pod = await resolvePodFromMetadata(s, s.db, a, input.metadata, input.domain);
   if (!pod) throw badRequest("metadata has no source key", "Send source_id (or site_id, website, source_url, domain), or pass domain.");
   const after = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM pods WHERE org_id = $1::uuid", [a.orgId]);
-  return { status: after!.n > before!.n ? 201 : 200, body: serialize(pod) };
+  return { status: after!.n > before!.n ? 201 : 200, body: serialize(await getPodRow(s, a, pod.id)) };
 }
 
 export async function getPodRow(s: Services, a: Auth, podId: string) {

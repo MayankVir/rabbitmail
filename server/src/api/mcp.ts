@@ -27,6 +27,22 @@ const str = (description: string): Json => ({ type: "string", description });
 const int = (description: string): Json => ({ type: "integer", description });
 const bool = (description: string): Json => ({ type: "boolean", description });
 const strList = (description: string): Json => ({ type: "array", items: { type: "string" }, description });
+const META = (description: string): Json => ({ type: "object", additionalProperties: true, description });
+const MODE: Json = {
+  type: "string",
+  enum: ["merge", "replace"],
+  description: "merge (default): add or overwrite keys, a key set to null is removed. replace: the metadata becomes exactly what you send.",
+};
+const METADATA_HELP =
+  "Your own JSON (any shape, up to 16 KB). RabbitMail reads: source_id (or site_id / website / domain / source_url) = which " +
+  "lead source or website this belongs to, and picks the pod; source_name; campaign_id; lead_email / lead_name.";
+/** Filters shared by the thread and message lists. */
+const META_FILTERS = {
+  pod_id: str("Only this pod"),
+  campaign_id: str("Only this campaign_id (from metadata)"),
+  lead_email: str("Only this lead_email (from metadata, or the counterpart address)"),
+  metadata: META("Exact match on top-level metadata keys, e.g. {\"source_id\": \"jenna-site\"}"),
+};
 
 const PAGE = {
   limit: int("Page size (1-100)"),
@@ -45,10 +61,7 @@ const MESSAGE_BODY = {
   labels: strList("Labels to put on the sent message"),
   track_opens: bool("Track opens (needs html)"),
   headers: { type: "object", additionalProperties: { type: "string" }, description: "Extra headers, e.g. List-Unsubscribe" },
-  metadata: {
-    type: "object",
-    description: "Your own JSON (e.g. source_id, campaign_id, lead_email). Saved on the message and thread; source_id picks the pod.",
-  },
+  metadata: META(`${METADATA_HELP} Saved on the message and merged into the thread; replies inherit it.`),
 };
 
 export const TOOLS: ToolDef[] = [
@@ -65,6 +78,7 @@ export const TOOLS: ToolDef[] = [
       inbox_count: int("Inboxes to create on the domain (default 5, capped by your plan's inboxes-per-domain limit)"),
       inbox_usernames: strList("Local parts for the new inboxes (within your plan's per-domain limit); remaining ones up to inbox_count get random names"),
       pod_id: str("Pod (client) that owns the domain and its inboxes"),
+      metadata: META(`${METADATA_HELP} Without pod_id, its source_id (else the domain's root domain) picks the pod.`),
     },
     required: ["domain"],
   },
@@ -77,6 +91,7 @@ export const TOOLS: ToolDef[] = [
       domains: strList("Domain names"),
       inbox_count: int("Inboxes to create per domain (default 5, capped by your plan's inboxes-per-domain limit)"),
       pod_id: str("Pod (client) that owns the domains and their inboxes"),
+      metadata: META(`${METADATA_HELP} Applied to every domain in the call.`),
     },
     required: ["domains"],
   },
@@ -163,8 +178,9 @@ export const TOOLS: ToolDef[] = [
       username: str("Local part; random if omitted"),
       domain: str("A domain registered with add_domain"),
       display_name: str("Display name shown in From"),
-      pod_id: str("Pod that owns the inbox"),
+      pod_id: str("Pod that owns the inbox (defaults to its domain's pod)"),
       client_id: str("Your own idempotent id for this inbox"),
+      metadata: META(METADATA_HELP),
     },
     required: ["domain"],
   },
@@ -236,16 +252,18 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_threads",
     description:
-      "List threads, newest activity first. Filter by domain, inbox, pod, whether the thread got a reply, and a date range " +
-      "on the thread's last activity.",
+      "List threads, newest activity first. Each thread includes outbound_count, followup_count, inbound_count (replies), " +
+      "first_reply_at, campaign_id, lead_email and metadata. Filter by domain, inbox, pod, campaign, lead, metadata, " +
+      "replies, follow-ups and a date range on the thread's last activity.",
     method: "GET",
     path: "/v0/threads",
     properties: {
       domain: str("Only threads of inboxes on this domain name"),
       domain_id: str("Only threads of inboxes on this domain id"),
       inbox_id: str("Only threads of this inbox"),
-      pod_id: str("Only threads of this pod"),
+      ...META_FILTERS,
       replied: bool("true = only threads that received a reply, false = only threads with no reply yet"),
+      followups: bool("true = only threads where more than one email was sent before any reply"),
       after: str("Last activity after this ISO 8601 timestamp"),
       before: str("Last activity before this ISO 8601 timestamp"),
       labels: strList("Only threads with all of these labels"),
@@ -262,15 +280,158 @@ export const TOOLS: ToolDef[] = [
     required: ["thread_id"],
   },
 
-  /* ---- pods (clients) ---- */
+  {
+    name: "list_all_messages",
+    description: "List messages across every inbox, newest first. Filter by pod, campaign, lead, metadata, labels and date.",
+    method: "GET",
+    path: "/v0/messages",
+    properties: {
+      ...META_FILTERS,
+      labels: strList("Only messages with all of these labels (e.g. sent, received, bounced, opened)"),
+      after: str("After this ISO 8601 timestamp"),
+      before: str("Before this ISO 8601 timestamp"),
+      ascending: bool("Oldest first"),
+      ...PAGE,
+    },
+  },
+
+  /* ---- pods (one per lead source / website) and metadata ---- */
+  {
+    name: "resolve_pod",
+    description:
+      "Find or create the pod for a lead source. Send the source's metadata (source_id, or site_id / website / source_url); " +
+      "the same source always returns the same pod. Safe to call repeatedly.",
+    method: "POST",
+    path: "/v0/pods/resolve",
+    properties: {
+      metadata: META(METADATA_HELP),
+      domain: str("Fallback when metadata has no source key: the pod is named after this domain's root domain"),
+    },
+    required: ["metadata"],
+  },
   {
     name: "create_pod",
-    description: "Create a pod, a group of domains and inboxes for one of your clients. Keys and metrics can be scoped to a pod.",
+    description: "Create a pod. Prefer resolve_pod, which reuses the pod for a source instead of creating duplicates.",
     method: "POST",
     path: "/v0/pods",
-    properties: { name: str("Pod name"), client_id: str("Your own idempotent id for this pod") },
+    properties: { name: str("Pod name"), client_id: str("Source id / your own idempotent id for this pod"), metadata: META(METADATA_HELP) },
   },
-  { name: "list_pods", description: "List pods.", method: "GET", path: "/v0/pods", properties: { ...PAGE } },
+  {
+    name: "list_pods",
+    description: "List pods with source_id, metadata, domain_count and inbox_count.",
+    method: "GET",
+    path: "/v0/pods",
+    properties: { ...PAGE },
+  },
+  {
+    name: "get_pod",
+    description: "Get one pod with its metadata and domain/inbox counts.",
+    method: "GET",
+    path: "/v0/pods/{pod_id}",
+    properties: { pod_id: str("Pod id") },
+    required: ["pod_id"],
+  },
+  {
+    name: "update_pod",
+    description: "Rename a pod or update its metadata.",
+    method: "PATCH",
+    path: "/v0/pods/{pod_id}",
+    properties: { pod_id: str("Pod id"), name: str("New name"), metadata: META("Metadata for the pod"), mode: MODE },
+    required: ["pod_id"],
+  },
+  {
+    name: "auto_assign_pods",
+    description: "Put every domain that has no pod into a pod named after its root domain (amber.example.com → example.com). Safe to repeat.",
+    method: "POST",
+    path: "/v0/pods/auto-assign",
+  },
+  {
+    name: "update_domain_metadata",
+    description:
+      "Update a domain's metadata. A source_id in it assigns the domain (and its inboxes and mail) to that source's pod. " +
+      "If the domain is already in a different pod this fails with pod_conflict unless move is true.",
+    method: "PATCH",
+    path: "/v0/domains/{domain_id}",
+    properties: { domain_id: str("Domain id"), metadata: META(METADATA_HELP), mode: MODE, move: bool("Allow moving the domain out of another pod") },
+    required: ["domain_id", "metadata"],
+  },
+  {
+    name: "move_domain",
+    description: "Move a domain with its inboxes, threads, messages and events into a pod. Give pod_id, or metadata naming the source. pod_id null removes it from every pod.",
+    method: "POST",
+    path: "/v0/domains/{domain_id}/move",
+    properties: { domain_id: str("Domain id"), pod_id: { type: ["string", "null"], description: "Target pod id, or null for no pod" }, metadata: META("Metadata naming the target source") },
+    required: ["domain_id"],
+  },
+  {
+    name: "update_inbox",
+    description: "Change an inbox's display name or metadata.",
+    method: "PATCH",
+    path: "/v0/inboxes/{inbox_id}",
+    properties: { inbox_id: str("Inbox email address"), display_name: str("Display name shown in From"), metadata: META(METADATA_HELP), mode: MODE },
+    required: ["inbox_id"],
+  },
+  {
+    name: "update_thread",
+    description: "Update a thread's metadata (e.g. campaign_id, stage) and/or labels. campaign_id and lead_email are re-read from the metadata.",
+    method: "PATCH",
+    path: "/v0/threads/{thread_id}",
+    properties: {
+      thread_id: str("Thread id"),
+      metadata: META(METADATA_HELP),
+      mode: MODE,
+      add_labels: strList("Labels to add to every message in the thread"),
+      remove_labels: strList("Labels to remove"),
+    },
+    required: ["thread_id"],
+  },
+  {
+    name: "update_message",
+    description: "Update one message's metadata and/or labels.",
+    method: "PATCH",
+    path: "/v0/inboxes/{inbox_id}/messages/{message_id}",
+    properties: {
+      inbox_id: str("Inbox email address"),
+      message_id: str("Message id or RFC Message-ID"),
+      metadata: META(METADATA_HELP),
+      mode: MODE,
+      add_labels: strList("Labels to add"),
+      remove_labels: strList("Labels to remove"),
+    },
+    required: ["inbox_id", "message_id"],
+  },
+  {
+    name: "sync_metadata",
+    description:
+      "Bulk-update metadata on existing records from your own system, up to 500 items per call. Identify each record the way " +
+      "you know it. Each item succeeds or fails on its own; the result lists every item.",
+    method: "POST",
+    path: "/v0/metadata/sync",
+    properties: {
+      items: {
+        type: "array",
+        maxItems: 500,
+        description: "Records to update",
+        items: {
+          type: "object",
+          properties: {
+            type: { type: "string", enum: ["pod", "domain", "inbox", "thread", "message", "lead"], description: "What to update" },
+            domain: str("domain: the domain name"),
+            address: str("inbox: the inbox email address"),
+            id: str("Our id (uuid) for a pod, domain, inbox, thread or message"),
+            rfc_message_id: str("message: the RFC Message-ID"),
+            lead_email: str("lead: updates every thread with this lead_email"),
+            source_id: str("pod: the pod's source id"),
+            metadata: META(METADATA_HELP),
+            mode: MODE,
+            move: bool("domain: allow moving it out of another pod"),
+          },
+          required: ["type", "metadata"],
+        },
+      },
+    },
+    required: ["items"],
+  },
 
   /* ---- api keys ---- */
   {
@@ -373,6 +534,10 @@ export function toApiCall(t: ToolDef, args: Json) {
     const query: Record<string, string> = {};
     for (const [k, v] of Object.entries(rest)) {
       if (v === undefined || v === null) continue;
+      if (k === "metadata" && typeof v === "object" && !Array.isArray(v)) {
+        for (const [mk, mv] of Object.entries(v as Json)) if (mv !== undefined && mv !== null) query[`metadata.${mk}`] = String(mv);
+        continue;
+      }
       query[k] = Array.isArray(v) ? v.join(",") : String(v);
     }
     return { method: t.method, path, query, json: undefined, headers };
@@ -404,7 +569,9 @@ async function handleMessage(router: Router, c: Ctx, m: RpcMessage): Promise<unk
         instructions:
           "RabbitMail: email infrastructure for cold outreach. Register domains with add_domain (5 inboxes are created per " +
           "domain), publish the returned DNS records, then send with send_message. Use thread_id to send follow-ups in the " +
-          "same thread. Check get_domain_reputation to watch bounce rates.",
+          "same thread. Check get_domain_reputation to watch bounce rates. Attach your own metadata (source_id, campaign_id, " +
+          "lead_email, …) when adding domains and sending: source_id puts the domain in that lead source's pod, and replies " +
+          "inherit the thread's metadata. Use sync_metadata to backfill existing domains, inboxes, threads and leads.",
       });
     }
     case "ping":

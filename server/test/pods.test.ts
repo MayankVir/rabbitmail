@@ -235,3 +235,54 @@ describe("conversation stats", () => {
     expect(detail).toMatchObject({ followup_count: 1, inbound_count: 1 });
   });
 });
+
+describe("pods and metadata over MCP", () => {
+  it("backfills metadata, resolves pods and filters threads through MCP tools", async () => {
+    const key = await enterpriseOrg();
+    const tool = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = await h.call("POST", "/mcp", { key, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } } });
+      expect(r.status).toBe(200);
+      const res = r.body.result;
+      return { error: !!res.isError, body: JSON.parse(res.content[0].text) };
+    };
+    const names = (await h.call("POST", "/mcp", { key, body: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).body.result.tools.map((t: any) => t.name);
+    for (const n of ["sync_metadata", "resolve_pod", "update_pod", "get_pod", "auto_assign_pods", "update_domain_metadata", "move_domain", "update_inbox", "update_thread", "update_message", "list_all_messages"]) {
+      expect(names).toContain(n);
+    }
+
+    const d = await tool("add_domain", { domain: "mcp.jenna.example", inbox_count: 1 });
+    await verifyDomain("mcp.jenna.example");
+    const inbox = d.body.inboxes[0].email;
+    const sent = await tool("send_message", { inbox_id: inbox, to: ["lead@client.test"], subject: "Hi", text: "Hello" });
+    expect(sent.error).toBe(false);
+
+    const sync = await tool("sync_metadata", {
+      items: [
+        { type: "domain", domain: "mcp.jenna.example", metadata: { source_id: "jenna-site", source_name: "Jenna" } },
+        { type: "lead", lead_email: "lead@client.test", metadata: { campaign_id: "dec" } },
+      ],
+    });
+    expect(sync.body).toMatchObject({ updated: 2, failed: 0 });
+
+    const pod = await tool("resolve_pod", { metadata: { siteId: "Jenna-Site" } });
+    expect(pod.body).toMatchObject({ source_id: "jenna-site", domain_count: 1 });
+    expect((await tool("update_pod", { pod_id: pod.body.pod_id, name: "Jenna" })).body.name).toBe("Jenna");
+
+    const byMeta = await tool("list_threads", { campaign_id: "dec", pod_id: pod.body.pod_id });
+    expect(byMeta.body.count).toBe(1);
+    expect(byMeta.body.threads[0]).toMatchObject({ campaign_id: "dec", outbound_count: 1, inbound_count: 0 });
+    expect((await tool("list_threads", { metadata: { campaign_id: "dec" } })).body.count).toBe(1);
+    expect((await tool("list_all_messages", { lead_email: "lead@client.test" })).body.count).toBe(1);
+
+    const upd = await tool("update_thread", { thread_id: sent.body.thread_id, metadata: { stage: "contacted" } });
+    expect(upd.body.metadata).toMatchObject({ campaign_id: "dec", stage: "contacted" });
+    expect((await tool("update_inbox", { inbox_id: inbox, metadata: { persona: "Jane" } })).body.metadata).toEqual({ persona: "Jane" });
+
+    const clash = await tool("update_domain_metadata", { domain_id: d.body.domain_id, metadata: { source_id: "other" } });
+    expect(clash.error).toBe(true);
+    expect(clash.body.code ?? clash.body.error?.code).toBe("pod_conflict");
+    const moved = await tool("move_domain", { domain_id: d.body.domain_id, pod_id: null });
+    expect(moved.body.pod_id).toBeNull();
+    expect((await tool("auto_assign_pods")).body.assigned).toBe(1);
+  });
+});

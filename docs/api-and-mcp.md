@@ -377,8 +377,12 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `reply_to_message` | `POST /v0/inboxes/{inbox_id}/messages/{message_id}/reply` |
 | `list_messages` | `GET /v0/inboxes/{inbox_id}/messages` |
 | `get_message` | `GET /v0/inboxes/{inbox_id}/messages/{message_id}` |
+| `update_message` | `PATCH /v0/inboxes/{inbox_id}/messages/{message_id}` |
+| `list_all_messages` | `GET /v0/messages` |
 | `list_threads` | `GET /v0/threads` |
 | `get_thread` | `GET /v0/threads/{thread_id}` |
+| `update_thread` | `PATCH /v0/threads/{thread_id}` |
+| `update_inbox` | `PATCH /v0/inboxes/{inbox_id}` |
 | `create_api_key` | `POST /v0/api-keys` |
 | `list_api_keys` | `GET /v0/api-keys` |
 | `rotate_api_key` | `POST /v0/api-keys/{api_key_id}/rotate` |
@@ -388,8 +392,17 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `delete_webhook` | `DELETE /v0/webhooks/{webhook_id}` |
 | `get_rates` | `GET /v0/metrics/rates` |
 | `list_suppressions` | `GET /v0/suppressions` |
+| `resolve_pod` | `POST /v0/pods/resolve` |
 | `create_pod` | `POST /v0/pods` |
 | `list_pods` | `GET /v0/pods` |
+| `get_pod` | `GET /v0/pods/{pod_id}` |
+| `update_pod` | `PATCH /v0/pods/{pod_id}` |
+| `auto_assign_pods` | `POST /v0/pods/auto-assign` |
+| `update_domain_metadata` | `PATCH /v0/domains/{domain_id}` |
+| `move_domain` | `POST /v0/domains/{domain_id}/move` |
+| `sync_metadata` | `POST /v0/metadata/sync` |
+
+`add_domain`, `add_domains_bulk`, `create_inbox`, `create_pod`, `send_message` and `reply_to_message` accept `metadata`. `list_threads` and `list_all_messages` accept `pod_id`, `campaign_id`, `lead_email` and a `metadata` object, which matches top-level keys exactly. `list_threads` also accepts `replied` and `followups`. See [Pods and metadata](#pods-and-metadata). The guide to give an agent is [metadata-for-agents.md](metadata-for-agents.md).
 
 `list_api_keys` returns the key id and prefix, never the secret. `rotate_api_key` returns a new secret once and the old secret stops working immediately.
 
