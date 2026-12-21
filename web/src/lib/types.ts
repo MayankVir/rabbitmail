@@ -66,10 +66,14 @@ export interface AdminUser {
   organizations: { organization_id: string; name: string; role: string }[];
 }
 
+/** Free-form JSON from the customer's own system. */
+export type Metadata = Record<string, unknown>;
+
 export interface Inbox {
   inbox_id: string;
   email: string;
   pod_id: string | null;
+  metadata?: Metadata;
   display_name: string | null;
   client_id: string | null;
   suspended_at: string | null;
@@ -97,6 +101,9 @@ export interface Message {
   inbox_id: string;
   thread_id: string;
   pod_id: string | null;
+  campaign_id?: string | null;
+  lead_email?: string | null;
+  metadata?: Metadata;
   direction: "inbound" | "outbound";
   labels: string[];
   status: string;
@@ -125,6 +132,9 @@ export interface Thread {
   thread_id: string;
   inbox_id: string;
   pod_id: string | null;
+  campaign_id?: string | null;
+  lead_email?: string | null;
+  metadata?: Metadata;
   labels: string[];
   subject: string | null;
   preview: string | null;
@@ -154,6 +164,7 @@ export interface Domain {
   domain_id: string;
   domain: string;
   pod_id: string | null;
+  metadata?: Metadata;
   status: string;
   inbound_enabled: boolean;
   feedback_enabled: boolean;
@@ -216,8 +227,14 @@ export interface Pod {
   pod_id: string;
   name: string | null;
   client_id: string | null;
+  /** Normalized lead-source key the pod was created from. */
+  source_id?: string | null;
+  metadata?: Metadata;
+  domain_count?: number;
+  inbox_count?: number;
   suspended_at: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface ListEntry {

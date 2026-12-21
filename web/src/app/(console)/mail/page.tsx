@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, PageHeader } from "@/components/common";
 import { ComposeDialog, ThreadView } from "@/components/mail";
-import { useAllInboxes, useApiData, useSession } from "@/components/session";
+import { podParam, useAllInboxes, useApiData, usePodFilter, useSession } from "@/components/session";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { enc, request, sessionScope } from "@/lib/api";
 import type { Organization, Thread } from "@/lib/types";
@@ -108,7 +108,9 @@ function MergedMail() {
   const { session } = useSession();
   const router = useRouter();
   const search = useSearchParams();
-  const { data: all, isLoading: loadingInboxes } = useAllInboxes();
+  const { data: everyInbox, isLoading: loadingInboxes } = useAllInboxes();
+  const [podId] = usePodFilter();
+  const all = useMemo(() => (everyInbox && podId ? everyInbox.filter((i) => i.pod_id === podId) : everyInbox), [everyInbox, podId]);
   const [filter, setFilter] = useState("inbox");
   const { data: org } = useApiData<Organization>("/v0/organizations");
 
@@ -128,7 +130,7 @@ function MergedMail() {
   };
 
   const f = FILTERS.find((x) => x.id === filter)!;
-  const base = `/v0/threads?limit=50${picked.length ? `&inbox_ids=${picked.map(enc).join(",")}` : domain ? `&domain=${enc(domain)}` : ""}${f.query}`;
+  const base = `/v0/threads?limit=50${picked.length ? `&inbox_ids=${picked.map(enc).join(",")}` : domain ? `&domain=${enc(domain)}` : ""}${podParam(podId)}${f.query}`;
   const { data, size, setSize, isLoading, isValidating, mutate } = useSWRInfinite<Page>(
     (i, prev) => (!session || !all || (prev && !prev.next_page_token) ? null : [session.baseUrl, sessionScope(session), `${base}${prev ? `&page_token=${enc(prev.next_page_token!)}` : ""}`]),
     ([, , p]: [string, string, string]) => request<Page>(session!, p),

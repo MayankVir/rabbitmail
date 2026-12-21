@@ -164,6 +164,80 @@ Permanent bounces on a domain are warned at 3%, 3.5%, 4%, and 4.5%. Sending from
 
 Each warning is an email sent through SES **from `alerts@` on the domain that crossed the threshold**, for example `alerts@outreach.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
 
+## Pods and metadata
+
+A **pod** is one lead source inside an organization, usually one website and the domains it sends from. You don't have to create pods yourself. Send your own JSON as `metadata`, and RabbitMail creates or finds the pod from its source key.
+
+### Metadata
+
+Any JSON object up to 16 KB. It is stored exactly as you send it. RabbitMail reads only these keys. Matching ignores case and separators (`source_id`, `sourceId` and `Source-ID` are the same key), and it looks one level into nested objects (`{"source": {"id": "x"}}` counts as `source_id`):
+
+| Field | Keys accepted | Used for |
+|---|---|---|
+| source | `source_id`, `site_id`, `website_id`, `site`, `website`, `domain`, `source_url`, `website_url` | The pod. URLs and domains are reduced to the hostname without `www.`. A bare `source` is ignored, because it is usually an ad source. |
+| source name | `source_name`, `site_name`, `brand` | The pod's name when the pod is created |
+| campaign | `campaign_id`, `campaign` | `campaign_id` on threads and messages |
+| lead | `lead_email`, `contact_email`, `email`, `lead_name`, `name` | `lead_email` on threads and messages |
+
+```json
+"metadata": { "source_id": "jenna-site", "source_name": "Jenna", "campaign_id": "dec-outreach",
+              "lead": { "email": "x@acme.com", "name": "X" }, "anything": "else" }
+```
+
+When metadata has no source key, a new domain goes into the pod for its root domain: `amber.myselfjenna.me` goes into the `myselfjenna.me` pod.
+
+### Where to send it
+
+| Call | Effect |
+|---|---|
+| `POST /v0/domains` and `/v0/domains/bulk` with `metadata` | The domain and its inboxes go into the pod. The metadata is saved on the domain. |
+| `POST .../messages/send`, `.../reply`, `.../forward` with `metadata` | The metadata is saved on the message and merged into the thread. If the inbox has no pod yet, its source key puts the inbox's domain into that pod. |
+| Inbound replies | Inherit their thread's metadata, pod, campaign and lead. |
+
+Every pod, domain, inbox, thread and message response includes `metadata`. Threads and messages also include `campaign_id` and `lead_email`. Webhook payloads include `pod_id` at the top level, and the message, thread and bounce/delivery objects include `pod_id`, `campaign_id`, `lead_email` and `metadata`.
+
+**A domain belongs to one pod.** Metadata that names a different source for a domain or inbox already in a pod is refused with `409 pod_conflict`. Move the domain explicitly instead (below).
+
+### Endpoints
+
+| Endpoint | What it does |
+|---|---|
+| `GET /v0/pods` | Pods with `source_id`, `metadata`, `domain_count` and `inbox_count` |
+| `POST /v0/pods/resolve` `{metadata, domain?}` | Finds or creates the pod for this metadata (`201` new, `200` existing) |
+| `PATCH /v0/pods/{id}` `{name?, metadata?, mode?}` | Renames the pod or updates its metadata |
+| `POST /v0/pods/auto-assign` | Puts every domain without a pod into a pod named after its root domain. Safe to repeat. |
+| `PATCH /v0/domains/{id}` `{metadata, mode?, move?}` | Updates the domain's metadata. A source key assigns the pod. `move: true` allows moving it out of another pod. |
+| `POST /v0/domains/{id}/move` `{pod_id}` or `{metadata}` | Moves the domain, its inboxes, threads, messages and events into a pod. `pod_id: null` takes it out of every pod. |
+| `PATCH /v0/inboxes/{inbox}`, `/v0/threads/{id}`, `/v0/inboxes/{inbox}/messages/{id}` | Accept `metadata` and `mode` |
+| `POST /v0/metadata/sync` | Bulk update from your system (below) |
+
+`mode` is `merge` (the default: keys are added or overwritten, and a key set to `null` is removed) or `replace`.
+
+These endpoints need an organization-level key. In the console they need the owner or admin role.
+
+### Bulk sync
+
+Update up to 500 records in one call, each identified the way your system knows it. Each item succeeds or fails on its own.
+
+```bash
+curl -sS -X POST $RABBITMAIL_API/v0/metadata/sync \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" -H "Content-Type: application/json" \
+  -d '{"items":[
+    {"type":"domain",  "domain":"amber.myselfjenna.me", "metadata":{"source_id":"jenna-site"}},
+    {"type":"inbox",   "address":"jane@amber.myselfjenna.me", "metadata":{"persona":"Jane"}},
+    {"type":"message", "rfc_message_id":"<...@ap-south-1.amazonses.com>", "metadata":{"step":2}},
+    {"type":"thread",  "id":"THREAD_ID", "metadata":{"stage":"interested"}},
+    {"type":"lead",    "lead_email":"x@acme.com", "metadata":{"campaign_id":"dec-outreach"}},
+    {"type":"pod",     "source_id":"jenna-site", "metadata":{"owner":"kushal"}}
+  ]}'
+```
+
+The response is `{count, updated, failed, results: [{index, type, ok, ...ids | error}]}`. A `lead` item updates every thread with that `lead_email`, up to 1,000. A `domain` item that names a different pod fails with `pod_conflict` unless it sets `"move": true`.
+
+### Filters
+
+`GET /v0/threads` and `GET /v0/messages` accept `pod_id`, `campaign_id`, `lead_email`, and `metadata.<key>=<value>` for an exact match on a top-level key, for example `/v0/threads?metadata.source_id=jenna-site`.
+
 ## Console users and organizations
 
 API keys (`rm_…`) are for agents and code. People sign in to the console with a username and password,

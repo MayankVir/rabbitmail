@@ -9,6 +9,17 @@ import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, type 
 import { checkSendPolicy } from "./policy";
 import { withEvents } from "./events";
 import { tenantName } from "./domains";
+import {
+  appendMetadataFilters,
+  derivedColumns,
+  mergeMetadata,
+  metadataMode,
+  metadataSchema,
+  podForSend,
+  updateRowMetadata,
+  type Metadata,
+  type MetadataFilters,
+} from "./metadata";
 
 /* ------------------------------------------------------------------ */
 /* Rows and serialization                                              */
@@ -46,6 +57,9 @@ export interface MessageRow {
   track_opens: boolean;
   opened_at: string | null;
   sent_at: string | null;
+  metadata: Metadata;
+  campaign_id: string | null;
+  lead_email: string | null;
   created_at: string;
 }
 
@@ -59,7 +73,7 @@ export interface MessageBody {
 export const MSG_COLS = `m.id, m.org_id, m.pod_id, m.inbox_id, i.address AS inbox_address, m.thread_id, m.direction,
   m.rfc_message_id, m.alt_message_id, m.ses_message_id, m.from_addr, m.to_addrs, m.cc_addrs, m.bcc_addrs, m.reply_to,
   m.subject, m.preview, m.labels, m.in_reply_to, m.references_ids, m.headers, m.size_bytes, m.raw_key, m.body_key,
-  m.has_attachments, m.status, m.delivery_status, m.auth_results, m.track_opens, m.opened_at, m.sent_at, m.created_at`;
+  m.has_attachments, m.status, m.delivery_status, m.auth_results, m.track_opens, m.opened_at, m.sent_at, m.metadata, m.campaign_id, m.lead_email, m.created_at`;
 
 export function serializeAttachment(a: any) {
   return {
@@ -79,6 +93,9 @@ export function serializeMessage(m: MessageRow, extra: { body?: MessageBody | nu
     inbox_id: m.inbox_address,
     thread_id: m.thread_id,
     pod_id: m.pod_id,
+    campaign_id: m.campaign_id ?? null,
+    lead_email: m.lead_email ?? null,
+    metadata: m.metadata ?? {},
     direction: m.direction,
     labels: m.labels,
     status: m.status,
@@ -151,6 +168,9 @@ export interface ListQuery {
   after?: Date;
   ascending: boolean;
   include_spam: boolean;
+  /** Org-wide lists only: restrict to one pod. */
+  pod_id?: string;
+  meta?: MetadataFilters;
 }
 
 export async function listMessages(s: Services, a: Auth, inboxKey: string | null, q: ListQuery) {
@@ -164,8 +184,14 @@ export async function listMessages(s: Services, a: Auth, inboxKey: string | null
     const f = scopeFilter(a, "m", 1);
     params.push(...f.params);
     where.push(f.sql);
+    if (q.pod_id) {
+      if (!isUuid(q.pod_id)) throw badRequest("pod_id must be a UUID");
+      params.push(q.pod_id);
+      where.push(`m.pod_id = $${params.length}::uuid`);
+    }
   }
   appendListFilters(where, params, q, "m.created_at", "m.labels");
+  appendMetadataFilters(where, params, q.meta, "m");
   const cur = decodeCursor(q.page_token);
   if (cur) {
     params.push(cur.t, cur.id);
@@ -222,12 +248,18 @@ export async function getMessage(s: Services, a: Auth, inboxKey: string, message
   return fullMessage(s, await findMessage(s, a, inboxKey, messageKey));
 }
 
-const UpdateLabels = z.object({ add_labels: labelList.optional(), remove_labels: labelList.optional() });
+const UpdateLabels = z.object({
+  add_labels: labelList.optional(),
+  remove_labels: labelList.optional(),
+  metadata: metadataSchema.optional(),
+  mode: metadataMode,
+});
 
 export async function updateMessage(s: Services, a: Auth, inboxKey: string, messageKey: string, body: unknown) {
   const m = await findMessage(s, a, inboxKey, messageKey);
   const input = parse(UpdateLabels, body);
   await setLabels(s, [m.id], input.add_labels ?? [], input.remove_labels ?? []);
+  if (input.metadata) await updateRowMetadata(s.db, "messages", m.id, input.metadata, input.mode);
   return fullMessage(s, await findMessage(s, a, inboxKey, m.id));
 }
 
@@ -317,6 +349,8 @@ const Common = {
   attachments: z.array(AttachmentInput).max(50).optional(),
   headers: z.record(z.string(), z.string()).optional(),
   track_opens: z.boolean().optional(),
+  /** Customer metadata. Saved on the message, merged into the thread; a source key picks the pod. */
+  metadata: metadataSchema.optional(),
 };
 
 export const SendInput = z.object({
@@ -344,6 +378,7 @@ export interface Outgoing {
   attachments: OutgoingAttachment[];
   trackOpens: boolean;
   parent?: MessageRow;
+  metadata?: Metadata;
 }
 
 const SYSTEM_LABEL_SENT = "sent";
@@ -390,6 +425,7 @@ export async function sendMessage(s: Services, a: Auth, inboxKey: string, body: 
     attachments: decodeAttachments(input.attachments),
     trackOpens: input.track_opens ?? false,
     parent,
+    metadata: input.metadata,
   });
 }
 
@@ -424,6 +460,7 @@ export async function replyToMessage(s: Services, a: Auth, inboxKey: string, mes
     attachments: decodeAttachments(input.attachments),
     trackOpens: input.track_opens ?? false,
     parent,
+    metadata: input.metadata,
   });
 }
 
@@ -469,6 +506,7 @@ export async function forwardMessage(s: Services, a: Auth, inboxKey: string, mes
     headers: input.headers,
     attachments: [...carried, ...decodeAttachments(input.attachments)],
     trackOpens: input.track_opens ?? false,
+    metadata: input.metadata,
   });
 }
 
@@ -508,6 +546,8 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   }
 
   await checkSendPolicy(s, s.db, a, inbox, recipients);
+  // A source key in the metadata may put a pod-less inbox (and its domain) into a pod; 409 if it is in another.
+  const podId = out.metadata ? await podForSend(s, a, inbox, out.metadata) : inbox.pod_id;
 
   const parent = out.parent;
   const references = parent
@@ -546,27 +586,38 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
 
   const labels = [...new Set([SYSTEM_LABEL_SENT, ...out.labels])].sort();
   const now = s.now();
+  let meta: Metadata = {};
   const threadId = await s.db.tx(async (db) => {
     let tId = parent?.thread_id;
+    // The thread carries the merged metadata; each message stores the thread's metadata as of its send.
+    const existing = tId ? await db.one<{ metadata: Metadata }>("SELECT metadata FROM threads WHERE id = $1::uuid", [tId]) : null;
+    meta = out.metadata ? mergeMetadata(existing?.metadata, out.metadata) : (existing?.metadata ?? {});
+    const derived = derivedColumns(meta, out.to[0] ?? out.cc[0] ?? null);
     if (!tId) {
       const t = await db.one<{ id: string }>(
-        `INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz) RETURNING id`,
-        [inbox.org_id, inbox.pod_id, inbox.id, out.subject, now],
+        `INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at, metadata, campaign_id, lead_email)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6::jsonb, $7, $8) RETURNING id`,
+        [inbox.org_id, podId, inbox.id, out.subject, now, meta, derived.campaign_id, derived.lead_email],
       );
       tId = t!.id;
+    } else if (out.metadata) {
+      await db.exec(
+        "UPDATE threads SET metadata = $2::jsonb, campaign_id = $3, lead_email = coalesce(lead_email, $4) WHERE id = $1::uuid",
+        [tId, meta, derived.campaign_id, derived.lead_email],
+      );
     }
     await db.exec(
       `INSERT INTO messages (id, org_id, pod_id, inbox_id, thread_id, direction, rfc_message_id, alt_message_id, from_addr,
          to_addrs, cc_addrs, bcc_addrs, reply_to, subject, preview, labels, in_reply_to, references_ids, headers, size_bytes,
-         raw_key, body_key, has_attachments, status, track_opens, search_tsv, sent_at, created_at)
+         raw_key, body_key, has_attachments, status, track_opens, search_tsv, sent_at, created_at, metadata, campaign_id, lead_email)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'outbound', $6, $6, $7, $8::text[], $9::text[], $10::text[],
          $11::text[], $12, $13, $14::text[], $15, $16::text[], $17::jsonb, $18::bigint, $19, $20, $21::boolean, 'queued',
-         $22::boolean, to_tsvector('simple', $23), $24::timestamptz, $24::timestamptz)`,
+         $22::boolean, to_tsvector('simple', $23), $24::timestamptz, $24::timestamptz, $25::jsonb, $26, $27)`,
       [
-        id, inbox.org_id, inbox.pod_id, inbox.id, tId, messageId, inbox.address, out.to, out.cc, out.bcc, out.replyTo,
+        id, inbox.org_id, podId, inbox.id, tId, messageId, inbox.address, out.to, out.cc, out.bcc, out.replyTo,
         out.subject, makePreview(text), labels, parent?.rfc_message_id ?? null, references, {}, raw.length,
         `${prefix}/raw.eml`, `${prefix}/body.json`, attRows.length > 0, out.trackOpens,
-        `${out.subject} ${text}`.slice(0, 100_000), now,
+        `${out.subject} ${text}`.slice(0, 100_000), now, meta, derived.campaign_id, derived.lead_email,
       ],
     );
     for (const r of attRows) {
@@ -582,7 +633,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   let sesMessageId: string;
   try {
     const tags: Record<string, string> = { rm_org: inbox.org_id, rm_inbox: inbox.id, rm_message: id };
-    if (inbox.pod_id) tags.rm_pod = inbox.pod_id;
+    if (podId) tags.rm_pod = podId;
     const tenant = await sendingTenant(s, inbox);
     const send = (t: string | undefined) =>
       s.mailer.sendRaw({ from: inbox.address, to: out.to, cc: out.cc, bcc: out.bcc, raw, configurationSet, tags, tenant: t });
@@ -617,7 +668,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
     ))!;
     await emit({
       org_id: inbox.org_id,
-      pod_id: inbox.pod_id,
+      pod_id: podId,
       inbox_id: inbox.id,
       event_type: "message.sent",
       message_id: id,
@@ -627,7 +678,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
         send: { inbox_id: inbox.address, thread_id: threadId, message_id: id, timestamp: now.toISOString(), recipients },
       },
     });
-    return { message_id: id, thread_id: threadId, rfc_message_id: rfcId };
+    return { message_id: id, thread_id: threadId, rfc_message_id: rfcId, pod_id: podId, metadata: meta };
   });
 }
 

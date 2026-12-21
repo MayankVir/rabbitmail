@@ -61,7 +61,15 @@ export async function handleSesEvent(s: Services, d: SesEventDetail): Promise<st
     s.log("warn", "SES event for unknown message", { sesMessageId: d.mail.messageId, eventType: d.eventType });
     return "unknown_message";
   }
-  const base = { inbox_id: m.inbox_address, thread_id: m.thread_id, message_id: m.id };
+  const base = {
+    inbox_id: m.inbox_address,
+    thread_id: m.thread_id,
+    message_id: m.id,
+    pod_id: m.pod_id,
+    campaign_id: m.campaign_id ?? null,
+    lead_email: m.lead_email ?? null,
+    metadata: m.metadata ?? {},
+  };
   const evId = (suffix: string) => `ses_${sha256(`${d.mail.messageId}:${d.eventType}:${suffix}`).slice(0, 32)}`;
   const common = { org_id: m.org_id, pod_id: m.pod_id, inbox_id: m.inbox_id, message_id: m.id };
   const addLabel = async (db: any, label: string) => {

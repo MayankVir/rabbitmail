@@ -54,7 +54,7 @@ export type Emit = (e: NewEvent) => Promise<EventRecord | null>;
 
 export async function insertEvent(db: Db, e: NewEvent, now: Date): Promise<EventRecord | null> {
   const id = e.id ?? eventId();
-  const payload = { event_type: e.event_type, event_id: id, timestamp: now.toISOString(), ...(e.data ?? {}) };
+  const payload = { event_type: e.event_type, event_id: id, timestamp: now.toISOString(), pod_id: e.pod_id ?? null, ...(e.data ?? {}) };
   const row = await db.one<EventRecord>(
     `INSERT INTO events (id, org_id, pod_id, inbox_id, event_type, message_id, count, deliver, payload, created_at)
      VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6::uuid, $7::int, $8::boolean, $9::jsonb, $10::timestamptz)

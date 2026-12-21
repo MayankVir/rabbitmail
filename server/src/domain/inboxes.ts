@@ -6,6 +6,7 @@ import { decodeCursor, encodeCursor, isUuid } from "../lib/ids";
 import { isValidLocalPart } from "../lib/addresses";
 import { clientId, parse, z } from "../lib/validate";
 import { planOf } from "./orgs";
+import { metadataMode, metadataSchema, mergeMetadata, type Metadata } from "./metadata";
 
 export interface InboxRow {
   id: string;
@@ -17,6 +18,7 @@ export interface InboxRow {
   client_id: string | null;
   suspended_at: string | null;
   suspended_reason: string | null;
+  metadata?: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -27,9 +29,10 @@ const CreateInbox = z.object({
   display_name: z.string().max(200).optional(),
   client_id: clientId,
   pod_id: z.string().optional(),
+  metadata: metadataSchema.optional(),
 });
 
-const UpdateInbox = z.object({ display_name: z.string().max(200).nullable() });
+const UpdateInbox = z.object({ display_name: z.string().max(200).nullable().optional(), metadata: metadataSchema.optional(), mode: metadataMode });
 
 /** Mail activity joined onto list responses so a console can show "last sent" without N+1 calls. */
 export interface InboxActivity {
@@ -55,6 +58,7 @@ export function serializeInbox(i: InboxRow & InboxActivity & { domain_status?: s
         }
       : {}),
     pod_id: i.pod_id,
+    metadata: i.metadata ?? {},
     display_name: i.display_name,
     client_id: i.client_id,
     suspended_at: i.suspended_at,
@@ -86,7 +90,7 @@ export function randomUsername() {
 export async function createInbox(s: Services, a: Auth, body: unknown, podIdFromPath?: string) {
   requireNoInboxScope(a);
   const input = parse(CreateInbox, body);
-  const podId = a.podId ?? podIdFromPath ?? input.pod_id ?? null;
+  let podId = a.podId ?? podIdFromPath ?? input.pod_id ?? null;
   if (podId && !isUuid(podId)) throw badRequest("pod_id must be a UUID");
   if (a.podId && podId !== a.podId) throw notFound("Pod");
   if (podId && !(await s.db.one("SELECT 1 AS ok FROM pods WHERE id = $1::uuid AND org_id = $2::uuid", [podId, a.orgId]))) {
@@ -123,6 +127,8 @@ export async function createInbox(s: Services, a: Auth, body: unknown, podIdFrom
       }
     }
     domainId = d.id;
+    // An inbox always lives in its domain's pod.
+    podId = podId ?? d.pod_id ?? null;
   }
 
   const username = (input.username ?? randomUsername()).toLowerCase();
@@ -133,9 +139,9 @@ export async function createInbox(s: Services, a: Auth, body: unknown, podIdFrom
     throw conflict("inbox_exists", `${address} is already taken`);
   }
   const row = await s.db.one<InboxRow>(
-    `INSERT INTO inboxes (address, org_id, pod_id, domain_id, display_name, client_id)
-     VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6) RETURNING *`,
-    [address, a.orgId, podId, domainId, input.display_name ?? null, input.client_id ?? null],
+    `INSERT INTO inboxes (address, org_id, pod_id, domain_id, display_name, client_id, metadata)
+     VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7::jsonb) RETURNING *`,
+    [address, a.orgId, podId, domainId, input.display_name ?? null, input.client_id ?? null, input.metadata ?? {}],
   );
   return { status: 201, body: serializeInbox(row!) };
 }
@@ -225,9 +231,11 @@ export async function listInboxes(s: Services, a: Auth, q: InboxFilters) {
 export async function updateInbox(s: Services, a: Auth, id: string, body: unknown) {
   const inbox = await findInbox(s, a, id);
   const input = parse(UpdateInbox, body);
+  const displayName = input.display_name === undefined ? inbox.display_name : input.display_name;
+  const metadata = input.metadata ? mergeMetadata(inbox.metadata, input.metadata, input.mode) : (inbox.metadata ?? {});
   const row = await s.db.one<InboxRow>(
-    "UPDATE inboxes SET display_name = $2, updated_at = now() WHERE id = $1::uuid RETURNING *",
-    [inbox.id, input.display_name],
+    "UPDATE inboxes SET display_name = $2, metadata = $3::jsonb, updated_at = now() WHERE id = $1::uuid RETURNING *",
+    [inbox.id, displayName, metadata],
   );
   return serializeInbox(row!);
 }

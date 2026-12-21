@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfirmDelete, CopyButton, EmptyState, PageHeader, Pager, StatusBadge, toastError } from "@/components/common";
-import { useApi, useApiData } from "@/components/session";
+import { podParam, useApi, useApiData, usePodFilter } from "@/components/session";
 import type { Domain, Organization } from "@/lib/types";
 import { enc } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -267,11 +267,16 @@ const STATUS_TABS = [
 export default function DomainsPage() {
   const [pageSize, setPageSize] = useState(25);
   const [status, setStatus] = useState("");
-  // Cursor paging: tokens[n] is the token that fetches page n.
-  const [tokens, setTokens] = useState<(string | null)[]>([null]);
+  const [podId] = usePodFilter();
+  // Cursor paging: tokens[n] is the token that fetches page n. Tokens belong to one pod filter,
+  // so a pod switch starts again from page 0.
+  const [paging, setPaging] = useState<{ pod: string; tokens: (string | null)[] }>({ pod: podId, tokens: [null] });
+  const tokens = paging.pod === podId ? paging.tokens : [null];
+  const setTokens = (f: (string | null)[] | ((t: (string | null)[]) => (string | null)[])) =>
+    setPaging({ pod: podId, tokens: typeof f === "function" ? f(tokens) : f });
   const [openId, setOpenId] = useState<string | null>(null);
   const page = tokens.length - 1;
-  const path = `/v0/domains?limit=${pageSize}${status ? `&status=${status}` : ""}${tokens[page] ? `&page_token=${enc(tokens[page]!)}` : ""}`;
+  const path = `/v0/domains?limit=${pageSize}${status ? `&status=${status}` : ""}${podParam(podId)}${tokens[page] ? `&page_token=${enc(tokens[page]!)}` : ""}`;
   const { data, mutate, isLoading, isValidating } = useApiData<{ domains: Domain[]; next_page_token: string | null }>(path, { refreshInterval: 30_000, keepPreviousData: true });
   const domains = data?.domains ?? [];
   const open = domains.find((d) => d.domain_id === openId) ?? null;

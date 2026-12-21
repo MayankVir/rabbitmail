@@ -34,9 +34,9 @@ import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { canManage, useApiData, useMe, useRole, useSession } from "@/components/session";
+import { canManage, useApiData, useMe, usePodFilter, useRole, useSession } from "@/components/session";
 import { isUserSession } from "@/lib/api";
-import type { Organization } from "@/lib/types";
+import type { Organization, Pod } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Access = "all" | "manager" | "superadmin" | "user-manager";
@@ -186,6 +186,45 @@ function OrgSwitcher({ onSwitch }: { onSwitch?: () => void }) {
   );
 }
 
+/** Narrows Mail, Inboxes, Domains and Overview to one pod. Hidden until the org has pods. */
+function PodSwitcher({ onSwitch }: { onSwitch?: () => void }) {
+  const { data } = useApiData<{ pods: Pod[] }>("/v0/pods?limit=100");
+  const [podId, setPodId] = usePodFilter();
+  const pods = data?.pods ?? [];
+  if (!pods.length) return null;
+  const current = pods.find((p) => p.pod_id === podId);
+  const pick = (id: string) => {
+    setPodId(id);
+    onSwitch?.();
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground">
+          <BoxesIcon className={cn("size-3.5 shrink-0", current && "text-brand")} />
+          <span className="min-w-0 flex-1 truncate">{current ? (current.name ?? current.source_id ?? "Pod") : `All pods (${pods.length})`}</span>
+          <ChevronsUpDownIcon className="size-3.5 shrink-0" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-60">
+        <DropdownMenuItem onSelect={() => pick("")} className="gap-2">
+          <span className="flex-1">All pods</span>
+          {!current ? <CheckIcon className="size-4 text-brand" /> : null}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <div className="max-h-72 overflow-y-auto">
+          {pods.map((p) => (
+            <DropdownMenuItem key={p.pod_id} onSelect={() => pick(p.pod_id)} className="gap-2">
+              <span className="min-w-0 flex-1 truncate">{p.name ?? p.source_id ?? p.pod_id}</span>
+              {p.pod_id === podId ? <CheckIcon className="size-4 text-brand" /> : <span className="text-[11px] text-muted-foreground">{p.domain_count ?? ""}</span>}
+            </DropdownMenuItem>
+          ))}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function OrgFooter() {
   const { data: org } = useApiData<Organization>("/v0/organizations");
   const { signOut, session } = useSession();
@@ -282,7 +321,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-sidebar-border bg-sidebar p-3 lg:flex">
         <div className="min-h-0 space-y-4 overflow-y-auto">
           <Brand />
-          <OrgSwitcher />
+          <div className="space-y-1">
+            <OrgSwitcher />
+            <PodSwitcher />
+          </div>
           <NavLinks />
         </div>
         <OrgFooter />
@@ -299,7 +341,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="space-y-5">
                 <SheetTitle className="sr-only">Navigation</SheetTitle>
                 <Brand />
-                <OrgSwitcher onSwitch={() => setMenuOpen(false)} />
+                <div className="space-y-1">
+                  <OrgSwitcher onSwitch={() => setMenuOpen(false)} />
+                  <PodSwitcher onSwitch={() => setMenuOpen(false)} />
+                </div>
                 <NavLinks onNavigate={() => setMenuOpen(false)} />
               </div>
               <OrgFooter />

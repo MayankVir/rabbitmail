@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/common";
 import { EventsChart, zipSeries } from "@/components/charts";
-import { useApiData } from "@/components/session";
+import { podParam, useApiData, usePodFilter } from "@/components/session";
 import type { Bucket, Organization, RatePoint, Series, Thread } from "@/lib/types";
 import { percent, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -41,9 +41,11 @@ function Stat({ label, value, hint, tone, format = "number" }: { label: string; 
 
 export default function OverviewPage() {
   const { data: org } = useApiData<Organization>("/v0/organizations");
-  const { data: events } = useApiData<Series<Bucket>>(`/v0/metrics/events?event_types=${TYPES.join(",")}&period=3600`, { refreshInterval: 30_000 });
-  const { data: rates } = useApiData<Series<RatePoint>>("/v0/metrics/rates?period=3600&window=86400", { refreshInterval: 60_000 });
-  const { data: threads } = useApiData<{ threads: Thread[] }>("/v0/threads?limit=8", { refreshInterval: 30_000 });
+  const [podId] = usePodFilter();
+  const metrics = podId ? `/v0/pods/${podId}/metrics` : "/v0/metrics";
+  const { data: events } = useApiData<Series<Bucket>>(`${metrics}/events?event_types=${TYPES.join(",")}&period=3600`, { refreshInterval: 30_000 });
+  const { data: rates } = useApiData<Series<RatePoint>>(`${metrics}/rates?period=3600&window=86400`, { refreshInterval: 60_000 });
+  const { data: threads } = useApiData<{ threads: Thread[] }>(`/v0/threads?limit=8${podParam(podId)}`, { refreshInterval: 30_000 });
 
   const sent = events ? sum(events["message.sent"]) : undefined;
   const delivered = events ? sum(events["message.delivered"]) : undefined;

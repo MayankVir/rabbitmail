@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, Pager, StatusBadge, toastError } from "@/components/common";
-import { useAllInboxes, useApi, useApiData } from "@/components/session";
+import { useAllInboxes, useApi, useApiData, usePodFilter } from "@/components/session";
 import type { Domain, Inbox, Pod } from "@/lib/types";
 import { enc } from "@/lib/api";
 import { dateTime, timeAgo } from "@/lib/format";
@@ -169,16 +169,18 @@ export default function InboxesPage() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [podId] = usePodFilter();
 
   const inboxes = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const rows = (data ?? []).filter(
       (i) =>
+        (!podId || i.pod_id === podId) &&
         (!q || i.inbox_id.includes(q) || (i.display_name ?? "").toLowerCase().includes(q)) &&
         (show === "all" || (show === "replied" ? !!i.last_received_at : !i.last_received_at)),
     );
     return sort === "activity" ? [...rows].sort((a, b) => activityAt(b) - activityAt(a) || Date.parse(b.created_at) - Date.parse(a.created_at)) : rows;
-  }, [data, filter, sort, show]);
+  }, [data, filter, sort, show, podId]);
   const pageCount = Math.max(1, Math.ceil(inboxes.length / pageSize));
   const current = Math.min(page, pageCount - 1);
   const rows = inboxes.slice(current * pageSize, (current + 1) * pageSize);

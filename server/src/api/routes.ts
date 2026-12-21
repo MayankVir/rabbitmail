@@ -6,7 +6,9 @@ import { listLimits, updateLimits } from "../domain/limits";
 import { getOrganization, createOrganization, suspendOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
 import { requireOrgKey } from "../domain/auth";
 import { createApiKey, deleteApiKey, listApiKeys, rotateApiKey } from "../domain/apiKeys";
-import { createPod, deletePod, getPod, listPods } from "../domain/pods";
+import { autoAssign, createPod, deletePod, getPod, listPods, resolvePod, updatePod } from "../domain/pods";
+import { metadataFiltersFromQuery } from "../domain/metadata";
+import { syncMetadata } from "../domain/metadataSync";
 import {
   createDomain,
   createDomainsBulk,
@@ -14,7 +16,9 @@ import {
   ensureSharedDomain,
   getDomainRow,
   moveOrgToTenant,
+  moveDomain,
   listDomains,
+  updateDomain,
   serializeDomain,
   verifyDomain,
   zoneFile,
@@ -70,11 +74,17 @@ const MANAGER_ONLY: [string, string][] = [
   ["POST", "/v0/api-keys/:id/rotate"],
   ["DELETE", "/v0/api-keys/:id"],
   ["POST", "/v0/pods"],
+  ["POST", "/v0/pods/resolve"],
+  ["POST", "/v0/pods/auto-assign"],
+  ["PATCH", "/v0/pods/:pod"],
   ["DELETE", "/v0/pods/:pod"],
   ["POST", "/v0/pods/:pod/domains"],
   ["POST", "/v0/domains"],
   ["POST", "/v0/domains/bulk"],
+  ["PATCH", "/v0/domains/:id"],
+  ["POST", "/v0/domains/:id/move"],
   ["DELETE", "/v0/domains/:id"],
+  ["POST", "/v0/metadata/sync"],
   ["POST", "/v0/domains/:id/verify"],
   ["POST", "/v0/domains/:id/publish-dns"],
   ["POST", "/v0/inboxes"],
@@ -100,6 +110,8 @@ const listQuery = (q: Ctx["query"]): ListQuery => ({
   after: qDate(q.after, "after"),
   ascending: qBool(q.ascending),
   include_spam: qBool(q.include_spam),
+  pod_id: q.pod_id || undefined,
+  meta: metadataFiltersFromQuery(q),
 });
 
 const inboxFilters = (q: Ctx["query"]): InboxFilters => ({
@@ -131,6 +143,7 @@ const threadFilters = (q: Ctx["query"]) => ({
   inbox_ids: qList(q.inbox_ids).slice(0, 100),
   pod_id: q.pod_id || undefined,
   replied: qOptBool(q.replied),
+  meta: metadataFiltersFromQuery(q),
 });
 
 const metricsArgs = (q: Ctx["query"]) => ({
@@ -238,7 +251,10 @@ export function buildRouter(): Router {
   /* ---------------- pods ---------------- */
   r.get("/v0/pods", (c) => listPods(c.s, c.auth, { limit: qInt(c.query.limit, 20, 1, 100, "limit"), page_token: c.query.page_token }));
   r.post("/v0/pods", (c) => createPod(c.s, c.auth, c.json));
+  r.post("/v0/pods/resolve", (c) => resolvePod(c.s, c.auth, c.json));
+  r.post("/v0/pods/auto-assign", (c) => autoAssign(c.s, c.auth));
   r.get("/v0/pods/:pod", (c) => getPod(c.s, c.auth, c.params.pod));
+  r.patch("/v0/pods/:pod", (c) => updatePod(c.s, c.auth, c.params.pod, c.json));
   r.delete("/v0/pods/:pod", (c) => deletePod(c.s, c.auth, c.params.pod));
   r.get("/v0/pods/:pod/inboxes", async (c) => {
     await getPod(c.s, c.auth, c.params.pod);
@@ -262,6 +278,8 @@ export function buildRouter(): Router {
   r.post("/v0/domains/bulk", async (c) => ({ status: 200, body: await createDomainsBulk(c.s, c.auth, c.json) }));
   r.get("/v0/domains/:id/reputation", async (c) => getDomainReputation(c.s, await getDomainRow(c.s, c.auth, c.params.id)));
   r.get("/v0/domains/:id", async (c) => serializeDomain(c.s, await getDomainRow(c.s, c.auth, c.params.id)));
+  r.patch("/v0/domains/:id", (c) => updateDomain(c.s, c.auth, c.params.id, c.json));
+  r.post("/v0/domains/:id/move", (c) => moveDomain(c.s, c.auth, c.params.id, c.json));
   r.delete("/v0/domains/:id", (c) => deleteDomain(c.s, c.auth, c.params.id));
   r.post("/v0/domains/:id/verify", (c) => verifyDomain(c.s, c.auth, c.params.id));
   r.post("/v0/domains/:id/publish-dns", (c) => publishDomainDns(c.s, c.auth, c.params.id));
@@ -322,6 +340,9 @@ export function buildRouter(): Router {
   r.patch("/v0/inboxes/:inbox/drafts/:draft", (c) => updateDraft(c.s, c.auth, c.params.draft, c.json, c.params.inbox));
   r.delete("/v0/inboxes/:inbox/drafts/:draft", (c) => deleteDraft(c.s, c.auth, c.params.draft, c.params.inbox));
   r.post("/v0/inboxes/:inbox/drafts/:draft/send", (c) => idem(c, () => sendDraft(c.s, c.auth, c.params.draft, c.json, c.params.inbox)));
+
+  /* ---------------- metadata ---------------- */
+  r.post("/v0/metadata/sync", (c) => syncMetadata(c.s, c.auth, c.json));
 
   /* ---------------- webhooks ---------------- */
   r.get("/v0/webhooks", (c) => listWebhooks(c.s, c.auth));

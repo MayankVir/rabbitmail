@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ADMIN, harness, type Harness } from "./helpers";
+import { checkPendingDomains } from "../src/domain/domains";
+import { extractKeys, rootDomain } from "../src/domain/metadata";
+
+let h: Harness;
+beforeEach(async () => {
+  h = await harness();
+});
+afterEach(async () => {
+  await h.close();
+});
+
+const admin = { authorization: `Bearer ${ADMIN}` };
+
+async function verifyDomain(name: string) {
+  h.mailer.verify(name);
+  h.dns.mx.set(name, [{ exchange: "inbound-smtp.ap-south-1.amazonaws.com", priority: 10 }]);
+  await checkPendingDomains(h.s);
+}
+
+async function enterpriseOrg() {
+  const r = await h.call("POST", "/admin/organizations", { headers: admin, body: { name: "Plix", plan: "enterprise" } });
+  expect(r.status).toBe(201);
+  return r.body.api_key as string;
+}
+
+describe("metadata key extraction", () => {
+  it("reads messy keys, nesting and URLs", () => {
+    expect(extractKeys({ sourceId: "Jenna-Site", Campaign_ID: "dec", leadEmail: "X@Acme.com" })).toMatchObject({
+      sourceId: "jenna-site",
+      campaignId: "dec",
+      leadEmail: "x@acme.com",
+    });
+    expect(extractKeys({ website: { url: "https://www.MyselfJenna.me/landing?x=1", name: "Jenna" }, lead: { email: "a@b.co", name: "A" } })).toMatchObject({
+      sourceId: "myselfjenna.me",
+      sourceName: "Jenna",
+      leadEmail: "a@b.co",
+      leadName: "A",
+    });
+    expect(extractKeys({ "site-id": 42, campaign: { id: "c1", name: "Launch" } })).toMatchObject({ sourceId: "42", campaignId: "c1", campaignName: "Launch" });
+    // A bare utm-style "source" is not a website.
+    expect(extractKeys({ source: "facebook" }).sourceId).toBeUndefined();
+    expect(extractKeys({ email: "not-an-email" }).leadEmail).toBeUndefined();
+  });
+
+  it("finds the root domain", () => {
+    expect(rootDomain("amber.myselfjenna.me")).toBe("myselfjenna.me");
+    expect(rootDomain("myselfjenna.me")).toBe("myselfjenna.me");
+    expect(rootDomain("a.b.example.co.uk")).toBe("example.co.uk");
+  });
+});
+
+describe("pods from metadata", () => {
+  it("resolves the same pod for the same source however it is spelled", async () => {
+    const key = await enterpriseOrg();
+    const a = await h.call("POST", "/v0/pods/resolve", { key, body: { metadata: { source_url: "https://jenna.example/", source_name: "Jenna" } } });
+    expect(a.status).toBe(201);
+    expect(a.body).toMatchObject({ source_id: "jenna.example", name: "Jenna", metadata: { source_url: "https://jenna.example/" } });
+    const b = await h.call("POST", "/v0/pods/resolve", { key, body: { metadata: { siteId: "JENNA.example" } } });
+    expect(b.status).toBe(200);
+    expect(b.body.pod_id).toBe(a.body.pod_id);
+    const none = await h.call("POST", "/v0/pods/resolve", { key, body: { metadata: { foo: "bar" } } });
+    expect(none.status).toBe(400);
+
+    const upd = await h.call("PATCH", `/v0/pods/${a.body.pod_id}`, { key, body: { name: "Jenna site", metadata: { owner: "kushal", source_url: null } } });
+    expect(upd.body).toMatchObject({ name: "Jenna site", metadata: { owner: "kushal" } });
+    expect(upd.body.metadata.source_url).toBeUndefined();
+  });
+
+  it("puts a domain created with metadata into its pod; its inboxes follow", async () => {
+    const key = await enterpriseOrg();
+    const d = await h.call("POST", "/v0/domains", { key, body: { domain: "amber.jenna.example", inbox_count: 2, metadata: { source_id: "jenna", plan: "x" } } });
+    expect(d.status).toBe(201);
+    expect(d.body.pod_id).toBeTruthy();
+    expect(d.body.metadata).toEqual({ source_id: "jenna", plan: "x" });
+    expect(d.body.inboxes.every((i: any) => i.pod_id === d.body.pod_id)).toBe(true);
+
+    // No source key: falls back to the domain's root.
+    const d2 = await h.call("POST", "/v0/domains", { key, body: { domain: "ask.morgan.example", inbox_count: 1, metadata: { note: "n" } } });
+    const pods = (await h.call("GET", "/v0/pods", { key })).body.pods;
+    expect(pods.find((p: any) => p.pod_id === d2.body.pod_id).source_id).toBe("morgan.example");
+    expect(pods.find((p: any) => p.pod_id === d.body.pod_id)).toMatchObject({ domain_count: 1, inbox_count: 2 });
+  });
+
+  it("refuses to repoint a domain at another pod unless moved explicitly", async () => {
+    const key = await enterpriseOrg();
+    const d = await h.call("POST", "/v0/domains", { key, body: { domain: "one.example", inbox_count: 1, metadata: { source_id: "a" } } });
+    const clash = await h.call("PATCH", `/v0/domains/${d.body.domain_id}`, { key, body: { metadata: { source_id: "b" } } });
+    expect(clash.status).toBe(409);
+    expect(clash.body.code).toBe("pod_conflict");
+
+    const same = await h.call("PATCH", `/v0/domains/${d.body.domain_id}`, { key, body: { metadata: { source_id: "a", extra: 1 } } });
+    expect(same.status).toBe(200);
+    expect(same.body.metadata).toMatchObject({ source_id: "a", extra: 1 });
+
+    const moved = await h.call("POST", `/v0/domains/${d.body.domain_id}/move`, { key, body: { metadata: { source_id: "b" } } });
+    expect(moved.status).toBe(200);
+    expect(moved.body.pod_id).not.toBe(d.body.pod_id);
+    expect(moved.body.moved.inboxes).toBe(1);
+    const inbox = (await h.call("GET", `/v0/inboxes/${d.body.inboxes[0].email}`, { key })).body;
+    expect(inbox.pod_id).toBe(moved.body.pod_id);
+
+    const out = await h.call("POST", `/v0/domains/${d.body.domain_id}/move`, { key, body: { pod_id: null } });
+    expect(out.body.pod_id).toBeNull();
+  });
+
+  it("auto-assigns pod-less domains by root domain, with their mail", async () => {
+    const key = await enterpriseOrg();
+    for (const n of ["amber.jenna.example", "ask.jenna.example", "x.morgan.example"]) {
+      await h.call("POST", "/v0/domains", { key, body: { domain: n, inbox_count: 1 } });
+      await verifyDomain(n);
+    }
+    const inboxes = (await h.call("GET", "/v0/inboxes?limit=10", { key })).body.inboxes;
+    const amber = inboxes.find((i: any) => i.domain === "amber.jenna.example").email;
+    const sent = await h.call("POST", `/v0/inboxes/${amber}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "Hello" } });
+    expect(sent.status).toBe(200);
+    expect(sent.body.pod_id).toBeNull();
+
+    const r = await h.call("POST", "/v0/pods/auto-assign", { key });
+    expect(r.body.assigned).toBe(3);
+    expect(r.body.pods.map((p: any) => [p.name, p.domains]).sort()).toEqual([["jenna.example", 2], ["morgan.example", 1]]);
+    const jenna = r.body.pods.find((p: any) => p.name === "jenna.example").pod_id;
+    const thread = (await h.call("GET", `/v0/threads/${sent.body.thread_id}`, { key })).body;
+    expect(thread.pod_id).toBe(jenna);
+    expect(thread.messages[0].pod_id).toBe(jenna);
+    expect((await h.call("GET", `/v0/threads?pod_id=${jenna}`, { key })).body.count).toBe(1);
+    expect((await h.call("POST", "/v0/pods/auto-assign", { key })).body.assigned).toBe(0);
+  });
+});
+
+describe("metadata on mail", () => {
+  async function setup() {
+    const key = await enterpriseOrg();
+    const d = await h.call("POST", "/v0/domains", { key, body: { domain: "mail.jenna.example", inbox_count: 1 } });
+    await verifyDomain("mail.jenna.example");
+    await h.call("POST", "/v0/webhooks", { key, body: { url: "https://hooks.test/rm", event_types: ["message.received", "message.sent"] } });
+    return { key, inbox: d.body.inboxes[0].email as string };
+  }
+
+  it("send metadata assigns the pod, lands on the thread, and replies and webhooks carry it", async () => {
+    const { key, inbox } = await setup();
+    const meta = { source_id: "jenna", campaign_id: "dec-outreach", lead: { email: "Lead@Client.test", name: "Lee" }, crm: { id: 7 } };
+    const sent = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "Hello", metadata: meta } });
+    expect(sent.status).toBe(200);
+    expect(sent.body.pod_id).toBeTruthy();
+    expect(sent.body.metadata).toEqual(meta);
+
+    const sentHook = JSON.parse(h.webhookCalls.find((c) => JSON.parse(c.body).event_type === "message.sent")!.body);
+    expect(sentHook.pod_id).toBe(sent.body.pod_id);
+    expect(sentHook.message).toMatchObject({ campaign_id: "dec-outreach", lead_email: "lead@client.test", metadata: meta });
+
+    const msg = (await h.call("GET", `/v0/inboxes/${inbox}/messages/${sent.body.message_id}`, { key })).body;
+    const raw = await h.composeInbound({ from: "lead@client.test", to: [inbox], subject: "Re: Hi", text: "Sounds good", inReplyTo: msg.rfc_message_id });
+    await h.inbound(raw, [inbox]);
+    const recvHook = JSON.parse(h.webhookCalls.find((c) => JSON.parse(c.body).event_type === "message.received")!.body);
+    expect(recvHook.pod_id).toBe(sent.body.pod_id);
+    expect(recvHook.message).toMatchObject({ thread_id: sent.body.thread_id, campaign_id: "dec-outreach", metadata: meta });
+    expect(recvHook.thread).toMatchObject({ campaign_id: "dec-outreach", lead_email: "lead@client.test" });
+
+    // Filters.
+    expect((await h.call("GET", "/v0/threads?campaign_id=dec-outreach", { key })).body.count).toBe(1);
+    expect((await h.call("GET", "/v0/threads?campaign_id=other", { key })).body.count).toBe(0);
+    expect((await h.call("GET", "/v0/messages?lead_email=LEAD@client.test", { key })).body.count).toBe(2);
+    expect((await h.call("GET", `/v0/messages?pod_id=${sent.body.pod_id}`, { key })).body.count).toBe(2);
+    expect((await h.call("GET", "/v0/threads?metadata.source_id=jenna", { key })).body.count).toBe(1);
+
+    // A send naming a different source from an inbox already in a pod is refused.
+    const clash = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "b@client.test", subject: "x", text: "x", metadata: { source_id: "morgan" } } });
+    expect(clash.status).toBe(409);
+    expect(clash.body.code).toBe("pod_conflict");
+  });
+
+  it("bulk sync updates records by whatever id the caller knows", async () => {
+    const { key, inbox } = await setup();
+    const sent = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "Hello" } });
+    const msg = (await h.call("GET", `/v0/inboxes/${inbox}/messages/${sent.body.message_id}`, { key })).body;
+    const r = await h.call("POST", "/v0/metadata/sync", {
+      key,
+      body: {
+        items: [
+          { type: "domain", domain: "mail.jenna.example", metadata: { source_id: "jenna" } },
+          { type: "inbox", address: inbox, metadata: { persona: "Jenna" } },
+          { type: "message", rfc_message_id: msg.rfc_message_id, metadata: { step: 1 } },
+          { type: "lead", lead_email: "lead@client.test", metadata: { campaign_id: "c9" } },
+          { type: "thread", id: "00000000-0000-0000-0000-000000000000", metadata: { x: 1 } },
+          { type: "pod", source_id: "jenna", metadata: { owner: "kushal" } },
+        ],
+      },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ count: 6, updated: 5, failed: 1 });
+    expect(r.body.results[4]).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(r.body.results[0].pod_changed).toBe(true);
+
+    const thread = (await h.call("GET", `/v0/threads/${sent.body.thread_id}`, { key })).body;
+    expect(thread).toMatchObject({ campaign_id: "c9", pod_id: r.body.results[0].pod_id });
+    expect(thread.messages[0].metadata).toEqual({ step: 1 });
+    expect((await h.call("GET", `/v0/inboxes/${inbox}`, { key })).body.metadata).toEqual({ persona: "Jenna" });
+    expect((await h.call("GET", "/v0/pods", { key })).body.pods[0].metadata).toMatchObject({ owner: "kushal" });
+
+    const upd = await h.call("PATCH", `/v0/threads/${sent.body.thread_id}`, { key, body: { metadata: { stage: "won" }, mode: "replace" } });
+    expect(upd.body.metadata).toEqual({ stage: "won" });
+    expect(upd.body.campaign_id).toBeNull();
+  });
+});

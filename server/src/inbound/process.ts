@@ -154,25 +154,32 @@ export async function processInbound(s: Services, env: InboundEnvelope) {
           )
         : null;
       let threadId = parent?.thread_id;
+      // A reply inherits its thread's metadata (pod, campaign, lead), so webhooks carry it.
+      const tmeta = threadId
+        ? await db.one<{ metadata: Record<string, unknown>; campaign_id: string | null; lead_email: string | null }>(
+            "SELECT metadata, campaign_id, lead_email FROM threads WHERE id = $1::uuid",
+            [threadId],
+          )
+        : null;
       if (!threadId) {
         threadId = (await db.one<{ id: string }>(
-          "INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz) RETURNING id",
-          [inbox.org_id, inbox.pod_id, inbox.id, p.subject ?? null, now],
+          "INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at, lead_email) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6) RETURNING id",
+          [inbox.org_id, inbox.pod_id, inbox.id, p.subject ?? null, now, from.toLowerCase()],
         ))!.id;
       }
       const inserted = await db.exec(
         `INSERT INTO messages (id, org_id, pod_id, inbox_id, thread_id, direction, rfc_message_id, ses_message_id, from_addr,
            to_addrs, cc_addrs, reply_to, subject, preview, labels, in_reply_to, references_ids, headers, size_bytes, raw_key,
-           body_key, has_attachments, status, auth_results, search_tsv, sent_at, created_at)
+           body_key, has_attachments, status, auth_results, search_tsv, sent_at, created_at, metadata, campaign_id, lead_email)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'inbound', $6, $7, $8, $9::text[], $10::text[], $11::text[],
            $12, $13, $14::text[], $15, $16::text[], $17::jsonb, $18::bigint, $19, $20, $21::boolean, 'received', $22::jsonb,
-           to_tsvector('simple', $23), $24::timestamptz, $25::timestamptz)
+           to_tsvector('simple', $23), $24::timestamptz, $25::timestamptz, $26::jsonb, $27, $28)
          ON CONFLICT (inbox_id, rfc_message_id) DO NOTHING`,
         [
           id, inbox.org_id, inbox.pod_id, inbox.id, threadId, rfcId, env.sesMessageId, from, addresses(p.to), addresses(p.cc),
           addresses(p.replyTo), p.subject ?? null, makePreview(body.extracted_text), labels, p.inReplyTo ?? null, refs, headerMap(p),
           raw.length, env.rawKey, bodyKey, atts.length > 0, authResults, `${p.subject ?? ""} ${from} ${text}`.slice(0, 100_000),
-          p.date ?? now, now,
+          p.date ?? now, now, tmeta?.metadata ?? {}, tmeta?.campaign_id ?? null, tmeta?.lead_email ?? from.toLowerCase(),
         ],
       );
       if (!inserted) return;

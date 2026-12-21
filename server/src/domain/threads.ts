@@ -15,12 +15,16 @@ import {
   type ListQuery,
   type MessageRow,
 } from "./messages";
+import { appendMetadataFilters, metadataMode, metadataSchema, updateRowMetadata, type MetadataFilters } from "./metadata";
 
 export function serializeThread(t: any) {
   return {
     thread_id: t.id,
     inbox_id: t.inbox_address,
     pod_id: t.pod_id,
+    campaign_id: t.campaign_id ?? null,
+    lead_email: t.lead_email ?? null,
+    metadata: t.metadata ?? {},
     labels: t.labels,
     subject: t.subject,
     preview: t.preview,
@@ -46,6 +50,7 @@ export interface ThreadFilters {
   pod_id?: string;
   /** true = only threads that received at least one inbound message (i.e. a reply). */
   replied?: boolean;
+  meta?: MetadataFilters;
 }
 
 /**
@@ -97,6 +102,7 @@ export async function listThreads(
     where.push(filters.replied ? has : `NOT ${has}`);
   }
   appendListFilters(where, params, q, "t.last_message_at", "t.labels");
+  appendMetadataFilters(where, params, filters.meta, "t");
   const cur = decodeCursor(q.page_token);
   if (cur) {
     params.push(cur.t, cur.id);
@@ -155,7 +161,12 @@ export async function getThread(s: Services, a: Auth, threadId: string, inboxKey
   };
 }
 
-const UpdateThread = z.object({ add_labels: labelList.optional(), remove_labels: labelList.optional() });
+const UpdateThread = z.object({
+  add_labels: labelList.optional(),
+  remove_labels: labelList.optional(),
+  metadata: metadataSchema.optional(),
+  mode: metadataMode,
+});
 
 /** Labels on a thread are the union of its messages' labels, so updates apply to every message. */
 export async function updateThread(s: Services, a: Auth, threadId: string, body: unknown, inboxKey?: string) {
@@ -163,6 +174,7 @@ export async function updateThread(s: Services, a: Auth, threadId: string, body:
   const input = parse(UpdateThread, body);
   const ids = await s.db.query<{ id: string }>("SELECT id FROM messages WHERE thread_id = $1::uuid", [t.id]);
   await setLabels(s, ids.map((r) => r.id), input.add_labels ?? [], input.remove_labels ?? []);
+  if (input.metadata) await updateRowMetadata(s.db, "threads", t.id, input.metadata, input.mode);
   return serializeThread(await findThread(s, a, threadId, inboxKey));
 }
 

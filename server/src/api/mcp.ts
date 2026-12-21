@@ -45,6 +45,10 @@ const MESSAGE_BODY = {
   labels: strList("Labels to put on the sent message"),
   track_opens: bool("Track opens (needs html)"),
   headers: { type: "object", additionalProperties: { type: "string" }, description: "Extra headers, e.g. List-Unsubscribe" },
+  metadata: {
+    type: "object",
+    description: "Your own JSON (e.g. source_id, campaign_id, lead_email). Saved on the message and thread; source_id picks the pod.",
+  },
 };
 
 export const TOOLS: ToolDef[] = [

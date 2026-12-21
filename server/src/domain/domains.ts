@@ -13,6 +13,7 @@ import { parse, z } from "../lib/validate";
 import { planOf } from "./orgs";
 import { withEvents } from "./events";
 import { randomUsername, serializeInbox, type InboxRow } from "./inboxes";
+import { assignDomainPod, metadataMode, metadataSchema, moveDomainToPod, resolvePodFromMetadata, updateRowMetadata, type Metadata } from "./metadata";
 
 const DKIM_SELECTOR = "rm1";
 /** Inboxes created automatically on every submitted domain unless the caller says otherwise. */
@@ -30,6 +31,8 @@ const CreateDomain = z.object({
   inbox_count: z.number().int().min(0).max(INBOX_INPUT_CEILING).optional(),
   /** Local parts for the new inboxes; any remaining inboxes get random names. */
   inbox_usernames: z.array(z.string().min(1).max(64)).max(INBOX_INPUT_CEILING).optional(),
+  /** Customer metadata. Its source key (or the domain's root) picks the pod when pod_id is not given. */
+  metadata: metadataSchema.optional(),
 });
 
 const CreateDomainsBulk = z.object({
@@ -38,7 +41,11 @@ const CreateDomainsBulk = z.object({
   inbox_count: z.number().int().min(0).max(INBOX_INPUT_CEILING).optional(),
   feedback_enabled: z.boolean().optional(),
   inbound_enabled: z.boolean().optional(),
+  metadata: metadataSchema.optional(),
 });
+
+const UpdateDomain = z.object({ metadata: metadataSchema, mode: metadataMode, move: z.boolean().optional() });
+const MoveDomain = z.object({ pod_id: z.string().nullable().optional(), metadata: metadataSchema.optional() });
 
 export interface DomainRow {
   id: string;
@@ -63,6 +70,7 @@ export interface DomainRow {
   reputation_level: number;
   reputation_reset_at: string | null;
   created_by_key_id: string | null;
+  metadata?: Metadata;
   created_at: string;
 }
 
@@ -94,6 +102,7 @@ export function serializeDomain(s: Services, d: DomainRow & { inbox_count?: numb
     domain_id: d.id,
     domain: d.name,
     pod_id: d.pod_id,
+    metadata: d.metadata ?? {},
     status: d.status,
     inbound_enabled: d.inbound_enabled,
     feedback_enabled: d.feedback_enabled,
@@ -212,7 +221,7 @@ type CreateDomainInput = z.infer<typeof CreateDomain>;
 
 async function createDomainFromInput(s: Services, a: Auth, input: CreateDomainInput, podIdFromPath?: string) {
   requireNoInboxScope(a);
-  const podId = a.podId ?? podIdFromPath ?? input.pod_id ?? null;
+  let podId = a.podId ?? podIdFromPath ?? input.pod_id ?? null;
   if (podId && !isUuid(podId)) throw badRequest("pod_id must be a UUID");
   if (a.podId && podId !== a.podId) throw notFound("Pod");
   if (podId && !(await s.db.one("SELECT 1 AS ok FROM pods WHERE id = $1::uuid AND org_id = $2::uuid", [podId, a.orgId]))) {
@@ -239,7 +248,9 @@ async function createDomainFromInput(s: Services, a: Auth, input: CreateDomainIn
       throw forbidden("limit_exceeded", `Your plan allows ${plan.inboxes} inboxes`, "Upgrade your plan or pass a smaller inbox_count.");
     }
   }
-  const d = await provision(s, {
+  // Without an explicit pod, metadata decides it: its source key, else the domain's root.
+  if (!podId && input.metadata) podId = (await resolvePodFromMetadata(s, s.db, a, input.metadata, input.domain))?.id ?? null;
+  let d = await provision(s, {
     orgId: a.orgId,
     podId,
     name: input.domain,
@@ -247,6 +258,7 @@ async function createDomainFromInput(s: Services, a: Auth, input: CreateDomainIn
     feedback: input.feedback_enabled ?? true,
     keyId: a.keyId,
   });
+  if (input.metadata) d = (await updateRowMetadata(s.db, "domains", d!.id, input.metadata)) as DomainRow;
   const inboxes = await provisionInboxes(s, d!, inboxCount, input.inbox_usernames);
   return { ...serializeDomain(s, d!), inboxes: inboxes.map(serializeInbox) };
 }
@@ -271,7 +283,14 @@ export async function createDomainsBulk(s: Services, a: Auth, body: unknown, pod
         const d = await createDomainFromInput(
           s,
           a,
-          { domain: names[i], pod_id: input.pod_id, inbox_count: input.inbox_count, feedback_enabled: input.feedback_enabled, inbound_enabled: input.inbound_enabled },
+          {
+            domain: names[i],
+            pod_id: input.pod_id,
+            inbox_count: input.inbox_count,
+            feedback_enabled: input.feedback_enabled,
+            inbound_enabled: input.inbound_enabled,
+            metadata: input.metadata,
+          },
           podIdFromPath,
         );
         results[i] = { domain: names[i], ok: true, result: d };
@@ -350,6 +369,38 @@ export async function listDomains(s: Services, a: Auth, q: DomainFilters = {}) {
     domains: page.map((d) => serializeDomain(s, d)),
     next_page_token: rows.length > limit ? encodeCursor({ t: page.at(-1)!.created_at, id: page.at(-1)!.id }) : null,
   };
+}
+
+/** Update a domain's metadata; a source key in it assigns the domain's pod (409 if it is in another, unless move). */
+export async function updateDomain(s: Services, a: Auth, id: string, body: unknown) {
+  requireNoInboxScope(a);
+  const d = await getDomainRow(s, a, id);
+  const input = parse(UpdateDomain, body);
+  await updateRowMetadata(s.db, "domains", d.id, input.metadata, input.mode);
+  const { pod, moved } = await assignDomainPod(s, a, d, input.metadata, input.move === true);
+  return { ...serializeDomain(s, await getDomainRow(s, a, d.id)), pod_changed: moved, ...(pod ? { pod_name: pod.name } : {}) };
+}
+
+/** Move a domain (and its inboxes, threads, messages) into a pod, or out of all pods with pod_id null. */
+export async function moveDomain(s: Services, a: Auth, id: string, body: unknown) {
+  requireNoInboxScope(a);
+  if (a.podId) throw forbidden("missing_permission", "A pod-scoped key cannot move domains between pods", "Use an organization-level API key.");
+  const d = await getDomainRow(s, a, id);
+  const input = parse(MoveDomain, body);
+  let podId: string | null;
+  if (input.metadata) {
+    const pod = await resolvePodFromMetadata(s, s.db, a, input.metadata, d.name);
+    podId = pod!.id;
+  } else if (input.pod_id === undefined) {
+    throw badRequest("pod_id or metadata is required");
+  } else {
+    podId = input.pod_id;
+    if (podId && (!isUuid(podId) || !(await s.db.one("SELECT 1 AS ok FROM pods WHERE id = $1::uuid AND org_id = $2::uuid", [podId, a.orgId])))) {
+      throw notFound("Pod");
+    }
+  }
+  const counts = await moveDomainToPod(s.db, d, podId);
+  return { ...serializeDomain(s, await getDomainRow(s, a, d.id)), moved: counts };
 }
 
 export async function verifyDomain(s: Services, a: Auth, id: string) {

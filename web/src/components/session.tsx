@@ -136,3 +136,50 @@ export function useRole() {
 }
 
 export const canManage = (role: ReturnType<typeof useRole>) => role !== null && role !== "member";
+
+/* ---------------- pod filter ----------------
+   The pod being viewed inside the current organization ("" = all pods). Kept per org in
+   localStorage so switching orgs never carries a pod id into an org that doesn't have it. */
+const podKey = (orgId: string) => `rabbitmail.pod.${orgId}`;
+const podListeners = new Set<() => void>();
+function subscribePod(cb: () => void) {
+  podListeners.add(cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    podListeners.delete(cb);
+    window.removeEventListener("storage", cb);
+  };
+}
+
+export function usePodFilter(): [string, (podId: string) => void] {
+  const { session } = useSession();
+  // Keyed by org id only: the session token must never end up in a storage key.
+  const scope = session ? (session.orgId ?? "key") : "";
+  const podId = useSyncExternalStore(
+    subscribePod,
+    () => {
+      try {
+        return scope ? (localStorage.getItem(podKey(scope)) ?? "") : "";
+      } catch {
+        return "";
+      }
+    },
+    () => "",
+  );
+  const set = useCallback(
+    (id: string) => {
+      try {
+        if (id) localStorage.setItem(podKey(scope), id);
+        else localStorage.removeItem(podKey(scope));
+      } catch {
+        /* storage blocked: the filter just doesn't persist */
+      }
+      podListeners.forEach((l) => l());
+    },
+    [scope],
+  );
+  return [podId, set];
+}
+
+/** `&pod_id=…` for list URLs when a pod is selected. */
+export const podParam = (podId: string) => (podId ? `&pod_id=${enc(podId)}` : "");

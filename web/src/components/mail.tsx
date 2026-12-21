@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, ChevronsUpDownIcon, CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsUpDownIcon, CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDelete, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
-import type { Message, Thread } from "@/lib/types";
+import type { Message, Pod, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
 import { bytes, dateTime, displayName, initials, parseAddress, shortTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -343,6 +343,41 @@ export function ComposeDialog({ inbox, onDone }: { inbox: string; onDone: () => 
   );
 }
 
+/** Pod, campaign and the customer's own metadata for a thread, with the raw JSON on demand. */
+function ThreadMeta({ t }: { t: Thread }) {
+  const { data } = useApiData<{ pods: Pod[] }>(t.pod_id ? "/v0/pods?limit=100" : null);
+  const [open, setOpen] = useState(false);
+  const meta = t.metadata ?? {};
+  const pod = data?.pods.find((p) => p.pod_id === t.pod_id);
+  const hasMeta = Object.keys(meta).length > 0;
+  if (!t.pod_id && !t.campaign_id && !hasMeta) return null;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {t.pod_id ? (
+          <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-muted-foreground">
+            <BoxesIcon className="size-3" />
+            {pod?.name ?? pod?.source_id ?? "Pod"}
+          </span>
+        ) : null}
+        {t.campaign_id ? <span className="rounded-md border border-border px-1.5 py-0.5 text-muted-foreground">Campaign <span className="font-mono text-foreground">{t.campaign_id}</span></span> : null}
+        {hasMeta ? (
+          <button
+            type="button"
+            onClick={() => setOpen((x) => !x)}
+            aria-expanded={open}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <BracesIcon className="size-3" />
+            {open ? "Hide metadata" : "Metadata"}
+          </button>
+        ) : null}
+      </div>
+      {open ? <pre className="max-h-60 overflow-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{JSON.stringify(meta, null, 2)}</pre> : null}
+    </div>
+  );
+}
+
 /** One thread with every message and a reply box. `inbox` is the address the thread lives in. */
 export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: string; threadId: string; onBack: () => void; onDeleted: () => void }) {
   const api = useApi();
@@ -391,6 +426,7 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
                 <StatusBadge key={l} status={l} />
               ))}
             </div>
+            <ThreadMeta t={t} />
           </div>
         </div>
         <ConfirmDelete
