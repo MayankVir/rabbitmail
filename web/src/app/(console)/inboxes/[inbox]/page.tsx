@@ -174,7 +174,7 @@ function Mailbox() {
             ← Inboxes
           </Link>
           <div className="mt-1 flex items-center gap-1">
-            <h1 className="truncate font-mono text-lg font-semibold">{inbox}</h1>
+            <h1 className="truncate text-xl font-bold tracking-[-0.02em]">{inbox}</h1>
             <CopyButton value={inbox} label="Copy address" />
           </div>
           <p className="text-sm text-muted-foreground">{info?.display_name ?? "No display name"}</p>

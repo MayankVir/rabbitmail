@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { FadeIn } from "@/components/motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDownIcon, Loader2Icon, RabbitIcon } from "lucide-react";
+import { ChevronDownIcon, Loader2Icon } from "lucide-react";
+import { LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -100,11 +101,9 @@ export function AuthForm({ initialMode }: { initialMode: "login" | "signup" }) {
       <FadeIn y={10} className="relative w-full max-w-md">
       <Card className="relative w-full">
         <CardHeader className="space-y-3">
-          <span className="animate-float flex size-9 items-center justify-center rounded-lg bg-brand text-brand-foreground">
-            <RabbitIcon className="size-5" />
-          </span>
+          <LogoMark adaptive className="animate-float size-10 rounded-[11px]" />
           <div className="space-y-1">
-            <CardTitle className="font-mono text-lg">{title}</CardTitle>
+            <CardTitle className="font-heading text-2xl font-bold tracking-[-0.03em]">{title}</CardTitle>
             <CardDescription>{description}</CardDescription>
           </div>
         </CardHeader>

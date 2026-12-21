@@ -13,7 +13,6 @@ import {
   WebhookIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { body, display } from "./fonts";
 import { Logo, Nav } from "./nav";
 import { AGENT_DOC_URL, API_BASE, DOCS_URL } from "./constants";
 import { LiveThread } from "./live-thread";
@@ -544,7 +543,7 @@ function Footer() {
 
 export function Landing() {
   return (
-    <div className={cn(display.variable, body.variable, "min-h-screen bg-[#fbfbfc] font-body text-ink antialiased selection:bg-air-blue selection:text-white")}>
+    <div className={cn("min-h-screen bg-[#fbfbfc] font-body text-ink antialiased selection:bg-air-blue selection:text-white")}>
       <Nav />
       <main>
         <Hero />

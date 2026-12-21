@@ -3,10 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { MenuIcon, RabbitIcon, XIcon } from "lucide-react";
+import { MenuIcon, XIcon } from "lucide-react";
+import { Logo } from "@/components/logo";
 import { useSession } from "@/components/session";
 import { cn } from "@/lib/utils";
 import { DOCS_URL } from "./constants";
+
+export { Logo };
 
 
 const LINKS = [
@@ -16,18 +19,6 @@ const LINKS = [
   { href: "#faq", label: "FAQ" },
   { href: DOCS_URL, label: "Docs" },
 ];
-
-export function Logo({ className }: { className?: string }) {
-  return (
-    <span className={cn("flex items-center gap-2", className)}>
-      <span className="relative flex size-8 items-center justify-center overflow-hidden rounded-[9px] bg-ink text-white">
-        <RabbitIcon className="size-[18px]" strokeWidth={2.2} />
-        <span className="airmail absolute inset-x-0 bottom-0 h-[3px]" aria-hidden />
-      </span>
-      <span className="font-display text-[19px] font-bold tracking-[-0.03em]">rabbitmail</span>
-    </span>
-  );
-}
 
 export function Nav() {
   const { session, ready } = useSession();

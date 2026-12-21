@@ -96,8 +96,8 @@ export default function AnalyticsPage() {
           { k: "Received", v: inb ? total(inb["message.received"]).toLocaleString() : null },
         ].map((s) => (
           <div key={s.k} className="rounded-lg border border-border bg-card px-4 py-3">
-            <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{s.k}</dt>
-            <dd className="mt-1 font-mono text-xl font-semibold tabular-nums">{s.v ?? <Skeleton className="h-7 w-16" />}</dd>
+            <dt className="text-[13px] font-medium text-muted-foreground">{s.k}</dt>
+            <dd className="mt-1 font-heading text-2xl font-bold tracking-[-0.03em]">{s.v ?? <Skeleton className="h-7 w-16" />}</dd>
           </div>
         ))}
       </dl>
@@ -175,7 +175,7 @@ export default function AnalyticsPage() {
                   .map(([k, v]) => (
                     <div key={k} className="border-b border-border pb-2">
                       <dt className="text-xs text-muted-foreground">{k}</dt>
-                      <dd className="font-mono text-lg font-semibold tabular-nums">{v}</dd>
+                      <dd className="font-heading text-xl font-bold tracking-[-0.02em]">{v}</dd>
                     </div>
                   ))}
               </dl>

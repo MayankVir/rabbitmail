@@ -501,7 +501,7 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
               <ArrowLeftIcon />
             </Button>
             <div className="min-w-0 space-y-1">
-              <h2 className="text-lg font-semibold leading-snug break-words">{t.subject || "(no subject)"}</h2>
+              <h2 className="text-xl font-bold leading-snug tracking-[-0.02em] break-words">{t.subject || "(no subject)"}</h2>
               <p className="text-xs text-muted-foreground">
                 <span className="font-mono">{inbox}</span>
                 {people.length ? <> ↔ {people.slice(0, 3).join(", ")}{people.length > 3 ? ` +${people.length - 3}` : ""}</> : null}

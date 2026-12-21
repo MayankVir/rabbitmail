@@ -7,9 +7,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-plex-sans);
+  --font-sans: var(--font-instrument);
   --font-mono: var(--font-jetbrains-mono);
-  --font-heading: var(--font-mono);
+  --font-heading: var(--font-bricolage);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-success: var(--success);
@@ -53,85 +53,86 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* RabbitMail console — Swiss-minimal developer palette (ui-ux-pro-max): slate grounds,
-   one "endpoint green" accent, semantic status colours kept separate from the accent. */
+/* RabbitMail palette, shared with the marketing site: ink and paper grounds, airmail blue as the
+   brand accent, airmail red for things that need attention. Status colours stay semantic. */
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #f6f7f9;
+  --foreground: #0d1321;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #0d1321;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #0f172a;
+  --popover-foreground: #0d1321;
+  --primary: #0d1321;
   --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
-  --accent: #eef2f7;
-  --accent-foreground: #0f172a;
-  --destructive: #dc2626;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #16a34a;
-  --brand: #16a34a;
+  --secondary: #eef0f4;
+  --secondary-foreground: #0d1321;
+  --muted: #eef0f4;
+  --muted-foreground: #5b6475;
+  --accent: #e9ecf3;
+  --accent-foreground: #0d1321;
+  --destructive: #d92f35;
+  --border: #e3e6ec;
+  --input: #dfe3ea;
+  --ring: #2143d6;
+  --brand: #2143d6;
   --brand-foreground: #ffffff;
-  --success: #16a34a;
+  --success: #15803d;
   --warning: #b45309;
-  --info: #0369a1;
-  --chart-1: #16a34a;
-  --chart-2: #0284c7;
+  --info: #2143d6;
+  /* 1 delivered/received, 2 sent, 3 complaints, 4 bounces, 5 neutral */
+  --chart-1: #2143d6;
+  --chart-2: #0d1321;
   --chart-3: #d97706;
-  --chart-4: #dc2626;
-  --chart-5: #64748b;
-  --radius: 0.5rem;
+  --chart-4: #e0393e;
+  --chart-5: #8b93a3;
+  --radius: 0.75rem;
   --sidebar: #ffffff;
-  --sidebar-foreground: #0f172a;
-  --sidebar-primary: #0f172a;
+  --sidebar-foreground: #0d1321;
+  --sidebar-primary: #0d1321;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f1f5f9;
-  --sidebar-accent-foreground: #0f172a;
-  --sidebar-border: #e2e8f0;
-  --sidebar-ring: #16a34a;
+  --sidebar-accent: #eef0f4;
+  --sidebar-accent-foreground: #0d1321;
+  --sidebar-border: #e3e6ec;
+  --sidebar-ring: #2143d6;
 }
 
 .dark {
-  --background: #020617;
-  --foreground: #f8fafc;
-  --card: #0b1120;
-  --card-foreground: #f8fafc;
-  --popover: #0b1120;
-  --popover-foreground: #f8fafc;
-  --primary: #f8fafc;
-  --primary-foreground: #020617;
-  --secondary: #1e293b;
-  --secondary-foreground: #f8fafc;
-  --muted: #131b2e;
-  --muted-foreground: #94a3b8;
-  --accent: #172036;
-  --accent-foreground: #f8fafc;
-  --destructive: #f87171;
-  --border: #1e293b;
-  --input: #263247;
-  --ring: #22c55e;
-  --brand: #22c55e;
-  --brand-foreground: #020617;
-  --success: #22c55e;
+  --background: #0b101b;
+  --foreground: #eef1f6;
+  --card: #121929;
+  --card-foreground: #eef1f6;
+  --popover: #121929;
+  --popover-foreground: #eef1f6;
+  --primary: #eef1f6;
+  --primary-foreground: #0d1321;
+  --secondary: #1b2335;
+  --secondary-foreground: #eef1f6;
+  --muted: #161e2f;
+  --muted-foreground: #98a1b3;
+  --accent: #1b2335;
+  --accent-foreground: #eef1f6;
+  --destructive: #ff6b70;
+  --border: #222b3e;
+  --input: #2a3448;
+  --ring: #6f8cff;
+  --brand: #6f8cff;
+  --brand-foreground: #0b101b;
+  --success: #34d399;
   --warning: #f59e0b;
-  --info: #38bdf8;
-  --chart-1: #22c55e;
-  --chart-2: #38bdf8;
+  --info: #6f8cff;
+  --chart-1: #6f8cff;
+  --chart-2: #eef1f6;
   --chart-3: #f59e0b;
-  --chart-4: #f87171;
-  --chart-5: #94a3b8;
-  --sidebar: #050b1a;
-  --sidebar-foreground: #f8fafc;
-  --sidebar-primary: #22c55e;
-  --sidebar-primary-foreground: #020617;
-  --sidebar-accent: #131b2e;
-  --sidebar-accent-foreground: #f8fafc;
-  --sidebar-border: #1e293b;
-  --sidebar-ring: #22c55e;
+  --chart-4: #ff6b70;
+  --chart-5: #6b7487;
+  --sidebar: #0d1321;
+  --sidebar-foreground: #eef1f6;
+  --sidebar-primary: #6f8cff;
+  --sidebar-primary-foreground: #0b101b;
+  --sidebar-accent: #1b2335;
+  --sidebar-accent-foreground: #eef1f6;
+  --sidebar-border: #222b3e;
+  --sidebar-ring: #6f8cff;
 }
 
 @layer base {
@@ -148,8 +149,8 @@
     @apply font-sans;
   }
   h1, h2, h3 {
-    font-family: var(--font-mono);
-    letter-spacing: -0.01em;
+    font-family: var(--font-bricolage);
+    letter-spacing: -0.025em;
   }
   /* Respect the OS setting for every CSS animation and transition below. */
   @media (prefers-reduced-motion: reduce) {

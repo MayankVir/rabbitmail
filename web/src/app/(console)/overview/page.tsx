@@ -27,13 +27,13 @@ function Stat({ label, value, hint, tone, format = "number" }: { label: string; 
     <motion.div variants={staggerItem}>
     <Card className="hover-lift h-full gap-2 py-4 hover:ring-foreground/20">
       <CardHeader className="px-4">
-        <CardDescription className="text-xs font-medium uppercase tracking-wide">{label}</CardDescription>
+        <CardDescription className="text-[13px] font-medium">{label}</CardDescription>
       </CardHeader>
       <CardContent className="px-4">
         {value === undefined ? (
           <Skeleton className="h-8 w-20" />
         ) : (
-          <p className={cn("font-mono text-2xl font-semibold tabular-nums", tone === "bad" && "text-destructive", tone === "good" && "text-brand")}>
+          <p className={cn("font-heading text-3xl font-bold tracking-[-0.03em]", tone === "bad" && "text-destructive", tone === "good" && "text-brand")}>
             {value === null ? "—" : format === "percent" ? percent(value, 1) : <NumberTicker value={value} className="text-inherit" />}
           </p>
         )}

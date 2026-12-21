@@ -27,7 +27,7 @@ function Stat({ label, value }: { label: string; value: number | string }) {
     <Card className="gap-1 py-4">
       <CardContent className="px-4">
         <p className="text-xs text-muted-foreground">{label}</p>
-        <p className="font-mono text-2xl font-semibold tabular-nums">{value}</p>
+        <p className="font-heading text-3xl font-bold tracking-[-0.03em]">{value}</p>
       </CardContent>
     </Card>
   );

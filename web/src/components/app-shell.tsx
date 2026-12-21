@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
+import { Logo } from "@/components/logo";
 import {
   ActivityIcon,
   BarChart3Icon,
@@ -22,7 +23,6 @@ import {
   MailOpenIcon,
   MenuIcon,
   MoonIcon,
-  RabbitIcon,
   SettingsIcon,
   ShieldBanIcon,
   SunIcon,
@@ -61,10 +61,7 @@ const NAV: { href: string; label: string; icon: typeof MailOpenIcon; access: Acc
 function Brand() {
   return (
     <Link href="/overview" className="flex items-center gap-2 px-2 py-1">
-      <span className="flex size-7 items-center justify-center rounded-md bg-brand text-brand-foreground">
-        <RabbitIcon className="size-4" />
-      </span>
-      <span className="font-mono text-sm font-semibold tracking-tight">rabbitmail</span>
+      <Logo adaptive markClassName="size-7" className="[&>span:last-child]:text-[17px]" />
     </Link>
   );
 }
@@ -86,7 +83,7 @@ function NavLinks({ onNavigate, scope = "side" }: { onNavigate?: () => void; sco
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
           <div key={href}>
-          {firstAdmin ? <p className="mt-3 mb-1 px-2.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Platform</p> : null}
+          {firstAdmin ? <p className="mt-3 mb-1 px-2.5 text-xs font-medium text-muted-foreground">Platform</p> : null}
           <Link
             href={href}
             onClick={onNavigate}
@@ -148,7 +145,7 @@ function OrgSwitcher({ onSwitch }: { onSwitch?: () => void }) {
     <DropdownMenu onOpenChange={(open) => !open && setQ("")}>
       <DropdownMenuTrigger asChild>
         <button className="flex w-full items-center gap-2 rounded-md border border-sidebar-border bg-background px-2.5 py-2 text-left text-sm transition-colors hover:bg-sidebar-accent">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-semibold uppercase">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted font-heading text-xs font-bold uppercase">
             {(current?.name ?? org?.name ?? "?").slice(0, 1)}
           </span>
           <span className="min-w-0 flex-1">
