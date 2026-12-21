@@ -189,3 +189,54 @@
     box-shadow: 0 6px 20px -12px color-mix(in oklch, var(--foreground) 35%, transparent);
   }
 }
+
+/* ---------- Landing page (rabbitmail.io) ----------
+   Airmail palette: ink and paper, with the red and blue of an airmail envelope as the only accents.
+   These are fixed colours, independent of the console's light/dark theme. */
+@theme inline {
+  --color-ink: #0d1321;
+  --color-ink-soft: #1b2335;
+  --color-paper: #f4f5f7;
+  --color-air-red: #e0393e;
+  --color-air-blue: #2143d6;
+  --color-stamp: #5b6475;
+  --font-display: var(--font-bricolage);
+  --font-body: var(--font-instrument);
+}
+
+/* The airmail envelope edge: red, white, blue diagonal bars. */
+@utility airmail {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--color-air-red) 0 14px,
+    #fff 14px 22px,
+    var(--color-air-blue) 22px 36px,
+    #fff 36px 44px
+  );
+}
+@utility airmail-move {
+  background-size: 62.2px 62.2px;
+  animation: rm-airmail 2.4s linear infinite;
+}
+@keyframes rm-airmail {
+  to { background-position: 62.2px 0; }
+}
+@utility paper-grain {
+  background-image: radial-gradient(color-mix(in oklch, var(--color-ink) 9%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+@keyframes rm-blink {
+  50% { opacity: 0; }
+}
+@utility caret {
+  animation: rm-blink 1s steps(1) infinite;
+}
+@keyframes rm-marquee {
+  to { transform: translateX(-50%); }
+}
+@utility marquee {
+  animation: rm-marquee 38s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .airmail-move, .marquee, .caret { animation: none; }
+}

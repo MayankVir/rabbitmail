@@ -1,14 +1,19 @@
-"use client";
+import type { Metadata } from "next";
+import { Landing } from "@/components/landing/landing";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { useSession } from "@/components/session";
+export const metadata: Metadata = {
+  title: "RabbitMail: email inboxes for AI agents",
+  description:
+    "Create real inboxes on your own domains, send and follow up, and get every reply as a webhook. REST API and MCP server for AI agents.",
+  openGraph: {
+    title: "RabbitMail: email inboxes for AI agents",
+    description: "Give every agent its own inbox. Send, receive and follow up on your own domains.",
+    url: "https://rabbitmail.io",
+    siteName: "RabbitMail",
+    type: "website",
+  },
+};
 
 export default function Home() {
-  const { session, ready } = useSession();
-  const router = useRouter();
-  useEffect(() => {
-    if (ready) router.replace(session ? "/overview" : "/login");
-  }, [ready, session, router]);
-  return null;
+  return <Landing />;
 }
