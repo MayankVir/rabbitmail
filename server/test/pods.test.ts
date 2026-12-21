@@ -140,7 +140,7 @@ describe("metadata on mail", () => {
 
   it("send metadata assigns the pod, lands on the thread, and replies and webhooks carry it", async () => {
     const { key, inbox } = await setup();
-    const meta = { source_id: "jenna", campaign_id: "dec-outreach", lead: { email: "Lead@Client.test", name: "Lee" }, crm: { id: 7 } };
+    const meta = { source_id: "jenna", campaign_id: "spring-launch", lead: { email: "Lead@Client.test", name: "Lee" }, crm: { id: 7 } };
     const sent = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "Hello", metadata: meta } });
     expect(sent.status).toBe(200);
     expect(sent.body.pod_id).toBeTruthy();
@@ -148,18 +148,18 @@ describe("metadata on mail", () => {
 
     const sentHook = JSON.parse(h.webhookCalls.find((c) => JSON.parse(c.body).event_type === "message.sent")!.body);
     expect(sentHook.pod_id).toBe(sent.body.pod_id);
-    expect(sentHook.message).toMatchObject({ campaign_id: "dec-outreach", lead_email: "lead@client.test", metadata: meta });
+    expect(sentHook.message).toMatchObject({ campaign_id: "spring-launch", lead_email: "lead@client.test", metadata: meta });
 
     const msg = (await h.call("GET", `/v0/inboxes/${inbox}/messages/${sent.body.message_id}`, { key })).body;
     const raw = await h.composeInbound({ from: "lead@client.test", to: [inbox], subject: "Re: Hi", text: "Sounds good", inReplyTo: msg.rfc_message_id });
     await h.inbound(raw, [inbox]);
     const recvHook = JSON.parse(h.webhookCalls.find((c) => JSON.parse(c.body).event_type === "message.received")!.body);
     expect(recvHook.pod_id).toBe(sent.body.pod_id);
-    expect(recvHook.message).toMatchObject({ thread_id: sent.body.thread_id, campaign_id: "dec-outreach", metadata: meta });
-    expect(recvHook.thread).toMatchObject({ campaign_id: "dec-outreach", lead_email: "lead@client.test" });
+    expect(recvHook.message).toMatchObject({ thread_id: sent.body.thread_id, campaign_id: "spring-launch", metadata: meta });
+    expect(recvHook.thread).toMatchObject({ campaign_id: "spring-launch", lead_email: "lead@client.test" });
 
     // Filters.
-    expect((await h.call("GET", "/v0/threads?campaign_id=dec-outreach", { key })).body.count).toBe(1);
+    expect((await h.call("GET", "/v0/threads?campaign_id=spring-launch", { key })).body.count).toBe(1);
     expect((await h.call("GET", "/v0/threads?campaign_id=other", { key })).body.count).toBe(0);
     expect((await h.call("GET", "/v0/messages?lead_email=LEAD@client.test", { key })).body.count).toBe(2);
     expect((await h.call("GET", `/v0/messages?pod_id=${sent.body.pod_id}`, { key })).body.count).toBe(2);

@@ -150,7 +150,7 @@ export interface InboxFilters {
   limit: number;
   page_token?: string;
   pod_id?: string;
-  /** Domain name, e.g. "outreach.example.com". */
+  /** Domain name, e.g. "mail.example.com". */
   domain?: string;
   domain_id?: string;
   /** true = only inboxes whose domain has all DNS records verified, false = the rest. */

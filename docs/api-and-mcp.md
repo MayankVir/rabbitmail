@@ -29,7 +29,7 @@ When the server is over its request limit it responds `429` and sets `Retry-Afte
 curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"domain":"outreach.example.com"}'
+  -d '{"domain":"mail.example.com"}'
 ```
 
 The response includes the new inboxes and the DNS records to publish. One of the records is the receive MX (`purpose: "receiving"`). Replies bounce until that record is live.
@@ -42,7 +42,7 @@ By default five inboxes with random names are created (fewer, if your plan allow
 curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"domain":"outreach.example.com","inbox_usernames":["hello","sales","support"]}'
+  -d '{"domain":"mail.example.com","inbox_usernames":["hello","sales","support"]}'
 ```
 
 | You send | You get |
@@ -74,7 +74,7 @@ curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlights
 curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"username":"jane","domain":"outreach.example.com","display_name":"Jane"}'
+  -d '{"username":"jane","domain":"mail.example.com","display_name":"Jane"}'
 ```
 
 `domain` is required and must be one of your registered domains that is `verified` or `verifying`. `username` is random when omitted. If the domain already has the plan's maximum inboxes the call fails with `403` and `code: "limit_exceeded"`. Delete an inbox to free a slot. The plan limit on total inboxes still applies.
@@ -82,16 +82,16 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 ### List inboxes
 
 ```bash
-curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes?domain=outreach.example.com" \
+curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes?domain=mail.example.com" \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
-Use the inbox email address, such as `jane@outreach.example.com`, as `inbox_id` in the calls below.
+Use the inbox email address, such as `jane@mail.example.com`, as `inbox_id` in the calls below.
 
 ### Send
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@outreach.example.com/messages/send \
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@mail.example.com/messages/send \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: campaign-42-lead-18-step-1" \
@@ -105,7 +105,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 The response has `message_id` and `thread_id`. A follow-up in that thread:
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@outreach.example.com/messages/send \
+curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@mail.example.com/messages/send \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: campaign-42-lead-18-step-2" \
@@ -128,7 +128,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 List threads for one inbox:
 
 ```bash
-curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@outreach.example.com/threads" \
+curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@mail.example.com/threads" \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -136,7 +136,7 @@ List threads from several inboxes merged into one list, newest activity first (c
 an address outside the key's scope returns 404). Each thread carries `last_direction` (`inbound` or `outbound`):
 
 ```bash
-curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/threads?inbox_ids=jane@outreach.example.com,sam@outreach.example.com&limit=50" \
+curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/threads?inbox_ids=jane@mail.example.com,sam@mail.example.com&limit=50" \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -162,7 +162,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 
 Permanent bounces on a domain are warned at 3%, 3.5%, 4%, and 4.5%. Sending from that domain stops at 5%. Receiving continues.
 
-Each warning is an email sent through SES **from `alerts@` on the domain that crossed the threshold**, for example `alerts@outreach.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
+Each warning is an email sent through SES **from `alerts@` on the domain that crossed the threshold**, for example `alerts@mail.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
 
 ## Pods and metadata
 
@@ -180,7 +180,7 @@ Any JSON object up to 16 KB. It is stored exactly as you send it. RabbitMail rea
 | lead | `lead_email`, `contact_email`, `email`, `lead_name`, `name` | `lead_email` on threads and messages |
 
 ```json
-"metadata": { "source_id": "jenna-site", "source_name": "Jenna", "campaign_id": "dec-outreach",
+"metadata": { "source_id": "jenna-site", "source_name": "Jenna", "campaign_id": "spring-launch",
               "lead": { "email": "x@acme.com", "name": "X" }, "anything": "else" }
 ```
 
@@ -227,7 +227,7 @@ curl -sS -X POST $RABBITMAIL_API/v0/metadata/sync \
     {"type":"inbox",   "address":"jane@amber.myselfjenna.me", "metadata":{"persona":"Jane"}},
     {"type":"message", "rfc_message_id":"<...@ap-south-1.amazonses.com>", "metadata":{"step":2}},
     {"type":"thread",  "id":"THREAD_ID", "metadata":{"stage":"interested"}},
-    {"type":"lead",    "lead_email":"x@acme.com", "metadata":{"campaign_id":"dec-outreach"}},
+    {"type":"lead",    "lead_email":"x@acme.com", "metadata":{"campaign_id":"spring-launch"}},
     {"type":"pod",     "source_id":"jenna-site", "metadata":{"owner":"kushal"}}
   ]}'
 ```
@@ -334,7 +334,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
     "params": {
       "name": "send_message",
       "arguments": {
-        "inbox_id": "jane@outreach.example.com",
+        "inbox_id": "jane@mail.example.com",
         "to": ["ada@example.com"],
         "subject": "Hello",
         "text": "Plain text body",

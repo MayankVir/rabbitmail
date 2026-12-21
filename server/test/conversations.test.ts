@@ -28,19 +28,19 @@ async function orgWithEmail(email = "owner@client.test") {
 describe("domains come with inboxes", () => {
   it("creates 5 inboxes per domain by default, honours usernames and inbox_count", async () => {
     const { key } = await orgWithEmail();
-    const d1 = await h.call("POST", "/v0/domains", { key, body: { domain: "outreach1.io" } });
+    const d1 = await h.call("POST", "/v0/domains", { key, body: { domain: "example1.io" } });
     expect(d1.status).toBe(201);
     expect(d1.body.inboxes).toHaveLength(5);
     expect(new Set(d1.body.inboxes.map((i: any) => i.email)).size).toBe(5);
 
-    const d2 = await h.call("POST", "/v0/domains", { key, body: { domain: "outreach2.io", inbox_count: 2, inbox_usernames: ["jane"] } });
-    expect(d2.body.inboxes.map((i: any) => i.email)).toContain("jane@outreach2.io");
+    const d2 = await h.call("POST", "/v0/domains", { key, body: { domain: "example2.io", inbox_count: 2, inbox_usernames: ["jane"] } });
+    expect(d2.body.inboxes.map((i: any) => i.email)).toContain("jane@example2.io");
     expect(d2.body.inboxes).toHaveLength(2);
 
-    const d3 = await h.call("POST", "/v0/domains", { key, body: { domain: "outreach3.io", inbox_count: 0 } });
+    const d3 = await h.call("POST", "/v0/domains", { key, body: { domain: "example3.io", inbox_count: 0 } });
     expect(d3.body.inboxes).toEqual([]);
 
-    const bad = await h.call("POST", "/v0/domains", { key, body: { domain: "outreach4.io", inbox_usernames: ["a b"] } });
+    const bad = await h.call("POST", "/v0/domains", { key, body: { domain: "example4.io", inbox_usernames: ["a b"] } });
     expect(bad.status).toBe(400);
   });
 
@@ -87,20 +87,20 @@ describe("domains come with inboxes", () => {
 describe("threads", () => {
   it("adds a message to an existing thread when thread_id is sent, otherwise starts a new one", async () => {
     const { key } = await orgWithEmail();
-    await h.call("POST", "/v0/domains", { key, body: { domain: "cold.io", inbox_usernames: ["amy", "bob"], inbox_count: 2 } });
-    await verifyDomain("cold.io");
+    await h.call("POST", "/v0/domains", { key, body: { domain: "acme.io", inbox_usernames: ["amy", "bob"], inbox_count: 2 } });
+    await verifyDomain("acme.io");
 
-    const first = await h.call("POST", "/v0/inboxes/amy@cold.io/messages/send", { key, body: { to: "lead@x.com", subject: "Quick question", text: "hi" } });
+    const first = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", subject: "Quick question", text: "hi" } });
     expect(first.status).toBe(200);
     h.advance(3 * 86400_000); // the follow-up goes out days later
-    const follow = await h.call("POST", "/v0/inboxes/amy@cold.io/messages/send", { key, body: { to: "lead@x.com", thread_id: first.body.thread_id, text: "following up" } });
+    const follow = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", thread_id: first.body.thread_id, text: "following up" } });
     expect(follow.body.thread_id).toBe(first.body.thread_id);
     expect(follow.body.message_id).not.toBe(first.body.message_id);
     const raw = h.mailer.sent[1].raw.toString().replace(/\r\n\s+/g, " "); // unfold long headers
     expect(raw).toContain("Subject: Re: Quick question");
     expect(raw).toContain(`In-Reply-To: ${first.body.rfc_message_id}`);
 
-    const fresh = await h.call("POST", "/v0/inboxes/amy@cold.io/messages/send", { key, body: { to: "lead@x.com", subject: "Other", text: "x" } });
+    const fresh = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", subject: "Other", text: "x" } });
     expect(fresh.body.thread_id).not.toBe(first.body.thread_id);
 
     const t = await h.call("GET", `/v0/threads/${first.body.thread_id}`, { key });
@@ -108,33 +108,33 @@ describe("threads", () => {
     expect(t.body.messages.map((m: any) => m.message_id)).toEqual([first.body.message_id, follow.body.message_id]);
 
     // Threads belong to one inbox
-    expect((await h.call("POST", "/v0/inboxes/bob@cold.io/messages/send", { key, body: { to: "lead@x.com", thread_id: first.body.thread_id, text: "no" } })).status).toBe(404);
-    expect((await h.call("POST", "/v0/inboxes/amy@cold.io/messages/send", { key, body: { to: "lead@x.com", thread_id: "nope", text: "no" } })).status).toBe(400);
+    expect((await h.call("POST", "/v0/inboxes/bob@acme.io/messages/send", { key, body: { to: "lead@x.com", thread_id: first.body.thread_id, text: "no" } })).status).toBe(404);
+    expect((await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", thread_id: "nope", text: "no" } })).status).toBe(400);
   });
 
   it("filters threads by domain, reply state and date range", async () => {
     const { key } = await orgWithEmail();
-    await h.call("POST", "/v0/domains", { key, body: { domain: "cold.io", inbox_usernames: ["amy"], inbox_count: 1 } });
+    await h.call("POST", "/v0/domains", { key, body: { domain: "acme.io", inbox_usernames: ["amy"], inbox_count: 1 } });
     await h.call("POST", "/v0/domains", { key, body: { domain: "warm.io", inbox_usernames: ["cat"], inbox_count: 1 } });
-    const a = await h.call("POST", "/v0/inboxes/amy@cold.io/messages/send", { key, body: { to: "l1@x.com", subject: "A", text: "a" } });
-    const b = await h.call("POST", "/v0/inboxes/amy@cold.io/messages/send", { key, body: { to: "l2@x.com", subject: "B", text: "b" } });
+    const a = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "l1@x.com", subject: "A", text: "a" } });
+    const b = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "l2@x.com", subject: "B", text: "b" } });
     await h.call("POST", "/v0/inboxes/cat@warm.io/messages/send", { key, body: { to: "l3@x.com", subject: "C", text: "c" } });
 
     const ids = (r: any) => r.body.threads.map((t: any) => t.thread_id).sort();
-    expect(ids(await h.call("GET", "/v0/threads?domain=cold.io", { key }))).toEqual([a.body.thread_id, b.body.thread_id].sort());
+    expect(ids(await h.call("GET", "/v0/threads?domain=acme.io", { key }))).toEqual([a.body.thread_id, b.body.thread_id].sort());
     expect((await h.call("GET", "/v0/threads?domain=warm.io", { key })).body.count).toBe(1);
     expect((await h.call("GET", "/v0/threads?domain=nope.io", { key })).body.count).toBe(0);
     expect((await h.call("GET", "/v0/threads?inbox_id=cat@warm.io", { key })).body.count).toBe(1);
 
     // l1 replies to thread A
-    const raw = await h.composeInbound({ from: "l1@x.com", to: ["amy@cold.io"], subject: "Re: A", text: "sounds good", inReplyTo: a.body.rfc_message_id, references: [a.body.rfc_message_id] });
-    await h.inbound(raw, ["amy@cold.io"]);
+    const raw = await h.composeInbound({ from: "l1@x.com", to: ["amy@acme.io"], subject: "Re: A", text: "sounds good", inReplyTo: a.body.rfc_message_id, references: [a.body.rfc_message_id] });
+    await h.inbound(raw, ["amy@acme.io"]);
     expect(ids(await h.call("GET", "/v0/threads?replied=true", { key }))).toEqual([a.body.thread_id]);
-    expect((await h.call("GET", "/v0/threads?replied=false&domain=cold.io", { key })).body.threads.map((t: any) => t.thread_id)).toEqual([b.body.thread_id]);
+    expect((await h.call("GET", "/v0/threads?replied=false&domain=acme.io", { key })).body.threads.map((t: any) => t.thread_id)).toEqual([b.body.thread_id]);
 
     const now = new Date(h.clock.t);
     const day = 86400_000;
-    const inRange = await h.call("GET", `/v0/threads?domain=cold.io&after=${new Date(+now - day).toISOString()}&before=${new Date(+now + day).toISOString()}`, { key });
+    const inRange = await h.call("GET", `/v0/threads?domain=acme.io&after=${new Date(+now - day).toISOString()}&before=${new Date(+now + day).toISOString()}`, { key });
     expect(inRange.body.count).toBe(2);
     expect((await h.call("GET", `/v0/threads?after=${new Date(+now + day).toISOString()}`, { key })).body.count).toBe(0);
   });
@@ -326,7 +326,7 @@ describe("MCP server", () => {
     expect((await rpc(key, { jsonrpc: "2.0", id: 4, method: "nope" })).body.error.code).toBe(-32601);
   });
 
-  it("runs the full cold-email flow through tools", async () => {
+  it("runs the full conversation flow through tools", async () => {
     const { key } = await orgWithEmail();
     const added = JSON.parse((await toolCall(key, "add_domain", { domain: "mcp.io", inbox_usernames: ["zed"], inbox_count: 1 })).content[0].text);
     expect(added.records.length).toBeGreaterThan(0);

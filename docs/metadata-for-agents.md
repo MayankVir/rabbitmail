@@ -37,7 +37,7 @@ Recommended shape:
 {
   "source_id": "jenna-site",
   "source_name": "Jenna",
-  "campaign_id": "dec-outreach",
+  "campaign_id": "spring-launch",
   "lead_email": "ceo@acme.com",
   "lead_name": "Ada",
   "crm_lead_id": "L-1842"
@@ -78,8 +78,8 @@ MCP example: the first email of a campaign.
       "to": ["ceo@acme.com"],
       "subject": "Quick question",
       "text": "Hi Ada, ...",
-      "metadata": { "source_id": "jenna-site", "campaign_id": "dec-outreach", "lead_email": "ceo@acme.com", "crm_lead_id": "L-1842" },
-      "idempotency_key": "dec-outreach-L-1842-step-1"
+      "metadata": { "source_id": "jenna-site", "campaign_id": "spring-launch", "lead_email": "ceo@acme.com", "crm_lead_id": "L-1842" },
+      "idempotency_key": "spring-launch-L-1842-step-1"
     }
   }
 }
@@ -120,7 +120,7 @@ Suggested order:
       "items": [
         { "type": "domain", "domain": "amber.myselfjenna.me", "metadata": { "source_id": "jenna-site", "source_name": "Jenna" }, "move": true },
         { "type": "domain", "domain": "ask.myselfmorgan.me", "metadata": { "source_id": "morgan-site", "source_name": "Morgan" }, "move": true },
-        { "type": "lead", "lead_email": "ceo@acme.com", "metadata": { "campaign_id": "dec-outreach", "crm_lead_id": "L-1842" } },
+        { "type": "lead", "lead_email": "ceo@acme.com", "metadata": { "campaign_id": "spring-launch", "crm_lead_id": "L-1842" } },
         { "type": "inbox", "address": "jane@amber.myselfjenna.me", "metadata": { "persona": "Jane" } }
       ]
     }
@@ -184,7 +184,7 @@ Over REST, a metadata filter is a query parameter per key: `/v0/threads?metadata
 Example: replies in a campaign since yesterday.
 
 ```json
-{ "name": "list_threads", "arguments": { "campaign_id": "dec-outreach", "replied": true, "after": "2026-12-20T00:00:00Z" } }
+{ "name": "list_threads", "arguments": { "campaign_id": "spring-launch", "replied": true, "after": "2026-12-20T00:00:00Z" } }
 ```
 
 ### Webhooks

@@ -97,13 +97,13 @@ All routes take `Authorization: Bearer rm_…`. Keys can be scoped to the org, a
 | Metrics | `GET /v0/metrics/events|rates|usage` (also under pods and inboxes) |
 | WebSocket | connect `wss://…/live?api_key=rm_…`, send `{"type":"subscribe","inbox_ids":[…],"event_types":[…]}` |
 
-## Cold-email integration (API + MCP)
+## Integration (API + MCP)
 
-RabbitMail is meant to be consumed by another app (lead finding, campaigns and follow-up
+RabbitMail is meant to be consumed by another app (contacts, workflows and follow-up
 scheduling live there). It adds these on top of the AgentMail-style API:
 
 - **Domains are flat.** Whatever domain or subdomain you submit is its own independent domain.
-  `POST /v0/domains {"domain": "outreach.example.com"}` returns the DNS records and **creates 5
+  `POST /v0/domains {"domain": "mail.example.com"}` returns the DNS records and **creates 5
   inboxes on it** (`inbox_count`, `inbox_usernames` to override). `POST /v0/domains/bulk` registers up
   to 50 at once; each succeeds or fails on its own.
 - **Filters.** `GET /v0/inboxes?domain=&dns_verified=&domain_status=&pod_id=&after=&before=`,

@@ -74,7 +74,7 @@ export const TOOLS: ToolDef[] = [
     method: "POST",
     path: "/v0/domains",
     properties: {
-      domain: str("Domain name, e.g. outreach.example.com"),
+      domain: str("Domain name, e.g. mail.example.com"),
       inbox_count: int("Inboxes to create on the domain (default 5, capped by your plan's inboxes-per-domain limit)"),
       inbox_usernames: strList("Local parts for the new inboxes (within your plan's per-domain limit); remaining ones up to inbox_count get random names"),
       pod_id: str("Pod (client) that owns the domain and its inboxes"),
@@ -567,7 +567,7 @@ async function handleMessage(router: Router, c: Ctx, m: RpcMessage): Promise<unk
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions:
-          "RabbitMail: email infrastructure for cold outreach. Register domains with add_domain (5 inboxes are created per " +
+          "RabbitMail: email inboxes for AI agents. Register domains with add_domain (5 inboxes are created per " +
           "domain), publish the returned DNS records, then send with send_message. Use thread_id to send follow-ups in the " +
           "same thread. Check get_domain_reputation to watch bounce rates. Attach your own metadata (source_id, campaign_id, " +
           "lead_email, …) when adding domains and sending: source_id puts the domain in that lead source's pod, and replies " +

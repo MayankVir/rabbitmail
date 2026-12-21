@@ -134,7 +134,7 @@ describe("the mail loop: send → SES → reply → thread", () => {
     // 1. Send
     const sent = await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, {
       key,
-      body: { to: "Customer <customer@example.com>", subject: "Your order", text: "It shipped!", html: "<p>It shipped!</p>", labels: ["outreach"] },
+      body: { to: "Customer <customer@example.com>", subject: "Your order", text: "It shipped!", html: "<p>It shipped!</p>", labels: ["orders"] },
     });
     expect(sent.status).toBe(200);
     expect(h.mailer.sent).toHaveLength(1);
@@ -156,7 +156,7 @@ describe("the mail loop: send → SES → reply → thread", () => {
     // 2. SES delivery event
     expect(await ses("Delivery", 0, { delivery: { timestamp: new Date().toISOString(), recipients: ["customer@example.com"] } })).toBe("delivered");
     const afterDelivery = await h.call("GET", `/v0/inboxes/${inboxId}/messages/${sent.body.message_id}`, { key });
-    expect(afterDelivery.body).toMatchObject({ delivery_status: "delivered", status: "sent", text: "It shipped!", labels: ["outreach", "sent"] });
+    expect(afterDelivery.body).toMatchObject({ delivery_status: "delivered", status: "sent", text: "It shipped!", labels: ["orders", "sent"] });
     expect(h.webhookCalls.some((c) => JSON.parse(c.body).event_type === "message.delivered")).toBe(true);
 
     // 3. Customer replies, quoting us; In-Reply-To carries the SES-assigned Message-ID
@@ -184,7 +184,7 @@ describe("the mail loop: send → SES → reply → thread", () => {
       authentication_results: { spf: "pass", dkim: "pass", dmarc: "pass" },
     });
     expect(received.attachments[0]).toMatchObject({ filename: "invoice.pdf", content_type: "application/pdf" });
-    expect(thread.body.labels).toEqual(["outreach", "received", "sent", "unread"]);
+    expect(thread.body.labels).toEqual(["orders", "received", "sent", "unread"]);
 
     const recvHook = JSON.parse(h.webhookCalls.find((c) => JSON.parse(c.body).event_type === "message.received")!.body);
     expect(recvHook.message.extracted_text).toBe("Great, thanks! When will it arrive?");

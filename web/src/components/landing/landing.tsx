@@ -89,14 +89,14 @@ function Hero() {
 /* ---------------- Use-case marquee ---------------- */
 
 const USES = [
-  "Outbound sales agents",
-  "Recruiting outreach",
+  "Scheduling assistants",
+  "Recruiting coordination",
+  "Order and delivery updates",
   "Customer support triage",
-  "Lead follow-ups",
+  "Customer follow-ups",
   "Invoice and receipt parsing",
   "Sign-up verification codes",
   "Partner introductions",
-  "Scheduling assistants",
 ];
 
 function Marquee() {
@@ -233,7 +233,7 @@ function PodFlow() {
       <pre className="flex-1 rounded-2xl bg-ink p-3.5 font-mono text-[11.5px] leading-relaxed text-white/80">
         {`"metadata": {
   "source_id": "bakery-site",
-  "campaign_id": "dec-outreach"
+  "campaign_id": "spring-launch"
 }`}
       </pre>
       <span className="self-center font-mono text-ink/30 sm:rotate-0">→</span>
@@ -292,10 +292,10 @@ function Product() {
         <Tile className="md:col-span-3" icon={GlobeIcon} title="Your domains, verified for you" text="Add a domain and get every record it needs. We can publish the DNS for you and verify DKIM and the receive MX automatically.">
           <DnsList />
         </Tile>
-        <Tile className="md:col-span-3" icon={BoxesIcon} title="Pods from your own metadata" text="Send any metadata you already have. A source_id groups domains and inboxes into a pod per website or lead source, created on first sight.">
+        <Tile className="md:col-span-3" icon={BoxesIcon} title="Pods from your own metadata" text="Send any metadata you already have. A source_id groups domains and inboxes into a pod per website, client or product, created on first sight.">
           <PodFlow />
         </Tile>
-        <Tile className="md:col-span-2" icon={WebhookIcon} title="An event for everything" text="Signed webhooks with your pod, campaign and lead on every payload.">
+        <Tile className="md:col-span-2" icon={WebhookIcon} title="An event for everything" text="Signed webhooks with your pod and your own metadata on every payload.">
           <EventList />
         </Tile>
         <Tile className="md:col-span-4" icon={ShieldCheckIcon} title="Reputation guarded" text="Bounces and complaints suppress the address before your next send. Each organization sends through its own isolated SES tenant, under daily and per-second limits you control.">
@@ -321,7 +321,7 @@ function Product() {
 
 const FLOW = [
   ["Create an inbox", "POST /v0/inboxes on a verified domain."],
-  ["Send the first email", "Idempotent, tagged with your campaign and lead."],
+  ["Send the first email", "Idempotent, tagged with your own metadata."],
   ["Follow up", "Send again with thread_id. It lands in the same thread."],
   ["Get the reply", "message.received hits your webhook within seconds."],
   ["Answer in-thread", "Reply, forward, or hand off to a person in the console."],
@@ -330,7 +330,7 @@ const FLOW = [
 function Flow() {
   return (
     <Section className="py-24 sm:py-32">
-      <Heading title="How one conversation runs." lead="The same five steps whether your agent handles one lead or ten thousand." />
+      <Heading title="How one conversation runs." lead="The same five steps whether your agent handles one conversation or ten thousand." />
       <ol className="relative mt-14 grid gap-8 md:grid-cols-5 md:gap-4">
         <span className="airmail absolute top-[19px] right-[10%] left-[10%] hidden h-[3px] rounded-full opacity-80 md:block" aria-hidden />
         {FLOW.map(([t, d], i) => (
@@ -447,11 +447,11 @@ function Boundaries() {
 
 const FAQ = [
   ["Do I need my own domain?", "Yes. Every inbox lives on a domain you own, so replies come back to you and the reputation is yours. Add the domain and we give you every DNS record. We can publish them for you and verify them automatically."],
-  ["How do replies reach my agent?", "Each reply is stored in its thread and sent to your webhook as message.received, with the thread, the lead and your metadata. You can also listen on a WebSocket or read threads with the API."],
+  ["How do replies reach my agent?", "Each reply is stored in its thread and sent to your webhook as message.received, with the thread, the sender and your metadata. You can also listen on a WebSocket or read threads with the API."],
   ["Can I send follow-ups in the same thread?", "Yes. Pass the thread_id when you send. RabbitMail sets In-Reply-To and the Re: subject, and counts follow-ups before the first reply."],
   ["What stops an agent from hurting my domains?", "Bounced and complaining addresses are suppressed automatically, every organization sends through its own SES tenant, and daily and per-second limits cap how much goes out."],
   ["Does it work with Claude or ChatGPT?", "Yes. RabbitMail has an MCP server with 39 tools. Add the URL and your API key to any MCP client."],
-  ["What is a pod?", "A group of domains and inboxes for one website, client or lead source. Pods are created from the metadata you send, so you never manage them by hand."],
+  ["What is a pod?", "A group of domains and inboxes for one website, client or product. Pods are created from the metadata you send, so you never manage them by hand."],
 ];
 
 function Faq() {

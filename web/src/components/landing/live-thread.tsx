@@ -15,8 +15,8 @@ type Step = { code: string[]; ms: number };
 
 const STEPS: Step[] = [
   { code: ["POST /v0/inboxes", '{ "username": "jane", "domain": "acme.ai" }'], ms: 2300 },
-  { code: ["POST /v0/inboxes/jane@acme.ai/messages/send", '{ "to": ["ada@northwind.io"], "subject": "Quick question" }'], ms: 2300 },
-  { code: ["POST /v0/inboxes/jane@acme.ai/messages/send", '{ "thread_id": "th_8f2c", "text": "Bumping this up" }'], ms: 2300 },
+  { code: ["POST /v0/inboxes/jane@acme.ai/messages/send", '{ "to": ["ada@northwind.io"], "subject": "Your onboarding call" }'], ms: 2300 },
+  { code: ["POST /v0/inboxes/jane@acme.ai/messages/send", '{ "thread_id": "th_8f2c", "text": "Do any of these times work?" }'], ms: 2300 },
   { code: ["← webhook  message.received", '{ "from": "ada@northwind.io", "thread_id": "th_8f2c" }'], ms: 2600 },
   { code: ["POST /v0/inboxes/jane@acme.ai/messages/m_31/reply", '{ "text": "Great. Thursday at 3pm works." }'], ms: 4200 },
 ];
@@ -151,7 +151,7 @@ export function LiveThread() {
                     jane@acme.ai
                   </motion.p>
                 </AnimatePresence>
-                <p className="text-[11px] text-stamp">{shown === 0 ? "Inbox created just now" : "1 conversation · Quick question"}</p>
+                <p className="text-[11px] text-stamp">{shown === 0 ? "Inbox created just now" : "1 conversation · Your onboarding call"}</p>
               </div>
             </div>
             <span className="rounded-full border border-ink/10 px-2.5 py-1 text-[11px] text-stamp">Pod: northwind-site</span>
@@ -168,13 +168,13 @@ export function LiveThread() {
                   Waiting for the first send…
                 </motion.li>
               )}
-              {shown >= 1 && <Bubble who="Jane" label="First email" text="Hi Ada, would a 20-minute call next week be useful?" status={shown >= 2 ? "delivered" : "sent"} />}
+              {shown >= 1 && <Bubble who="Jane" label="First email" text="Hi Ada, thanks for signing up. Here are three times for your onboarding call." status={shown >= 2 ? "delivered" : "sent"} />}
               {shown >= 2 && (
                 <>
                   <motion.li initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center gap-2 text-[11px] text-stamp">
                     <span className="h-px flex-1 bg-ink/10" /> 2 days later <span className="h-px flex-1 bg-ink/10" />
                   </motion.li>
-                  <Bubble who="Jane" label="Follow-up 1" text="Bumping this up in case it got buried." status="delivered" />
+                  <Bubble who="Jane" label="Follow-up 1" text="Checking in: do any of these times work for you?" status="delivered" />
                 </>
               )}
               {shown >= 3 && <Bubble who="Ada Park" label="Reply" tone="in" text="Yes! Thursday afternoon works for me." />}

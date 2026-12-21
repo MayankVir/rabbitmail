@@ -62,7 +62,7 @@ const THREAD_STATS = `
     FROM messages sm WHERE sm.thread_id = t.id`;
 
 export interface ThreadFilters {
-  /** Domain name of the inbox, e.g. "outreach.example.com". */
+  /** Domain name of the inbox, e.g. "mail.example.com". */
   domain?: string;
   domain_id?: string;
   inbox_id?: string;

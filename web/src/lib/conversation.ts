@@ -1,6 +1,6 @@
 /**
- * Cold-email conversation shape: our first email, follow-ups sent before any answer, the
- * lead's replies, and our answers to them. Used by the thread list and the thread timeline.
+ * Conversation shape: our first email, follow-ups sent before any answer, the
+ * other person's replies, and our answers to them. Used by the thread list and the thread timeline.
  */
 import type { Message, Thread } from "@/lib/types";
 import { span } from "@/lib/format";
