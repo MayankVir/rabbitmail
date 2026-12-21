@@ -6,7 +6,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { NumberTicker } from "@/components/ui/number-ticker";
-import { EmptyState, PageHeader, StatusBadge } from "@/components/common";
+import { EmptyState, PageHeader } from "@/components/common";
+import { motion, staggerItem, staggerParent } from "@/components/motion";
+import { StateChip, ThreadCounters } from "@/components/thread-list";
+import { threadState } from "@/lib/conversation";
 import { EventsChart, zipSeries } from "@/components/charts";
 import { podParam, useApiData, usePodFilter } from "@/components/session";
 import type { Bucket, Organization, RatePoint, Series, Thread } from "@/lib/types";
@@ -21,7 +24,8 @@ function sum(s: Bucket[] | undefined) {
 
 function Stat({ label, value, hint, tone, format = "number" }: { label: string; value: number | null | undefined; hint?: string; tone?: "good" | "bad"; format?: "number" | "percent" }) {
   return (
-    <Card className="gap-2 py-4">
+    <motion.div variants={staggerItem}>
+    <Card className="hover-lift h-full gap-2 py-4 hover:ring-foreground/20">
       <CardHeader className="px-4">
         <CardDescription className="text-xs font-medium uppercase tracking-wide">{label}</CardDescription>
       </CardHeader>
@@ -36,6 +40,7 @@ function Stat({ label, value, hint, tone, format = "number" }: { label: string; 
         {hint ? <p className="mt-1 text-xs text-muted-foreground">{hint}</p> : null}
       </CardContent>
     </Card>
+    </motion.div>
   );
 }
 
@@ -45,7 +50,7 @@ export default function OverviewPage() {
   const metrics = podId ? `/v0/pods/${podId}/metrics` : "/v0/metrics";
   const { data: events } = useApiData<Series<Bucket>>(`${metrics}/events?event_types=${TYPES.join(",")}&period=3600`, { refreshInterval: 30_000 });
   const { data: rates } = useApiData<Series<RatePoint>>(`${metrics}/rates?period=3600&window=86400`, { refreshInterval: 60_000 });
-  const { data: threads } = useApiData<{ threads: Thread[] }>(`/v0/threads?limit=8${podParam(podId)}`, { refreshInterval: 30_000 });
+  const { data: threads } = useApiData<{ threads: Thread[] }>(`/v0/threads?limit=8&replied=true${podParam(podId)}`, { refreshInterval: 30_000 });
 
   const sent = events ? sum(events["message.sent"]) : undefined;
   const delivered = events ? sum(events["message.delivered"]) : undefined;
@@ -68,14 +73,14 @@ export default function OverviewPage() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <motion.div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" variants={staggerParent} initial="hidden" animate="show">
         <Stat label="Inboxes" value={org?.inbox_count} hint={org?.limits.inboxes ? `of ${org.limits.inboxes} on ${org.plan}` : "unlimited"} />
         <Stat label="Sent · 24h" value={sent} hint={daily ? `daily limit ${daily.toLocaleString()}` : "no daily limit"} />
         <Stat label="Delivered · 24h" value={delivered} />
         <Stat label="Received · 24h" value={received} />
         <Stat label="Bounce rate" value={bounce} format="percent" tone={bounce && bounce > 0.02 ? "bad" : "good"} hint="rolling 24h, hard bounces" />
         <Stat label="Complaint rate" value={complaint} format="percent" tone={complaint && complaint > 0.0008 ? "bad" : "good"} hint="rolling 24h" />
-      </div>
+      </motion.div>
 
       {daily && sent !== undefined ? (
         <div className="space-y-1.5">
@@ -117,8 +122,8 @@ export default function OverviewPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">Recent conversations</CardTitle>
-            <CardDescription>Latest threads in every inbox</CardDescription>
+            <CardTitle className="text-sm">Latest replies</CardTitle>
+            <CardDescription>Conversations where a lead answered</CardDescription>
           </CardHeader>
           <CardContent className="px-2">
             {!threads ? (
@@ -128,14 +133,14 @@ export default function OverviewPage() {
                 ))}
               </div>
             ) : threads.threads.length === 0 ? (
-              <EmptyState icon={<MailIcon />} title="No mail yet" description="Create an inbox and send your first message." action={<Button asChild size="sm"><Link href="/inboxes">Go to inboxes</Link></Button>} />
+              <EmptyState icon={<MailIcon />} title="No replies yet" description="Replies to your emails show up here as they arrive." action={<Button asChild size="sm" variant="outline"><Link href="/mail">Open mail</Link></Button>} />
             ) : (
-              <ul className="divide-y divide-border">
+              <motion.ul className="divide-y divide-border" variants={staggerParent} initial="hidden" animate="show">
                 {threads.threads.map((t) => (
-                  <li key={t.thread_id}>
+                  <motion.li key={t.thread_id} variants={staggerItem}>
                     <Link
-                      href={`/inboxes/${encodeURIComponent(t.inbox_id)}?thread=${t.thread_id}`}
-                      className="flex items-start gap-3 rounded-md px-2 py-2.5 transition-colors duration-150 hover:bg-accent"
+                      href={`/mail?thread=${t.thread_id}&in=${encodeURIComponent(t.inbox_id)}`}
+                      className="group flex items-start gap-3 rounded-md px-2 py-2.5 transition-colors duration-150 hover:bg-accent"
                     >
                       <InboxIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
@@ -143,15 +148,18 @@ export default function OverviewPage() {
                           <p className={cn("truncate text-sm", t.labels.includes("unread") && "font-semibold")}>{t.subject || "(no subject)"}</p>
                           <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(t.timestamp)}</span>
                         </div>
-                        <p className="truncate text-xs text-muted-foreground">
-                          <span className="font-mono">{t.inbox_id}</span> · {t.preview}
+                        <p className="truncate text-xs text-muted-foreground">{t.preview}</p>
+                        <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          {threadState(t) ? <StateChip state={threadState(t)!} /> : null}
+                          <span className="min-w-0 flex-1 truncate font-mono">{t.inbox_id}</span>
+                          <ThreadCounters t={t} />
                         </p>
                       </div>
-                      {t.labels.includes("unread") ? <StatusBadge status="unread" /> : null}
+                      <ArrowRightIcon className="mt-0.5 size-3.5 shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100" />
                     </Link>
-                  </li>
+                  </motion.li>
                 ))}
-              </ul>
+              </motion.ul>
             )}
           </CardContent>
         </Card>

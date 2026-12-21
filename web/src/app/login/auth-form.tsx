@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FadeIn } from "@/components/motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDownIcon, Loader2Icon, RabbitIcon } from "lucide-react";
@@ -96,9 +97,10 @@ export function AuthForm({ initialMode }: { initialMode: "login" | "signup" }) {
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
       <DotPattern className={cn("text-border [mask-image:radial-gradient(520px_circle_at_center,white,transparent)]")} />
-      <Card className="relative w-full max-w-md">
+      <FadeIn y={10} className="relative w-full max-w-md">
+      <Card className="relative w-full">
         <CardHeader className="space-y-3">
-          <span className="flex size-9 items-center justify-center rounded-lg bg-brand text-brand-foreground">
+          <span className="animate-float flex size-9 items-center justify-center rounded-lg bg-brand text-brand-foreground">
             <RabbitIcon className="size-5" />
           </span>
           <div className="space-y-1">
@@ -195,6 +197,7 @@ export function AuthForm({ initialMode }: { initialMode: "login" | "signup" }) {
           </div>
         </CardContent>
       </Card>
+      </FadeIn>
     </div>
   );
 }

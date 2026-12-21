@@ -143,6 +143,7 @@ const threadFilters = (q: Ctx["query"]) => ({
   inbox_ids: qList(q.inbox_ids).slice(0, 100),
   pod_id: q.pod_id || undefined,
   replied: qOptBool(q.replied),
+  followups: qOptBool(q.followups),
   meta: metadataFiltersFromQuery(q),
 });
 

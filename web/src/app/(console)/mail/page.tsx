@@ -4,18 +4,20 @@ import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWRInfinite from "swr/infinite";
-import { ArrowDownLeftIcon, ArrowUpRightIcon, ChevronDownIcon, InboxIcon, Loader2Icon, MailOpenIcon, PaperclipIcon } from "lucide-react";
+import { ChevronDownIcon, InboxIcon, Loader2Icon, MailOpenIcon, MousePointerClickIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState, PageHeader } from "@/components/common";
+import { EmptyState, PageHeader, SegmentedTabs } from "@/components/common";
+import { Collapse } from "@/components/motion";
+import { InboxDot, ThreadRows } from "@/components/thread-list";
 import { ComposeDialog, ThreadView } from "@/components/mail";
 import { podParam, useAllInboxes, useApiData, usePodFilter, useSession } from "@/components/session";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { enc, request, sessionScope } from "@/lib/api";
 import type { Organization, Thread } from "@/lib/types";
-import { displayName, shortTime, timeAgo } from "@/lib/format";
+import { timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // "Inbox" is threads with at least one received message, so bulk outbound with no answer stays out of the way.
@@ -23,23 +25,19 @@ const FILTERS = [
   { id: "inbox", label: "Inbox", query: "&labels=received" },
   { id: "unread", label: "Unread", query: "&labels=unread" },
   { id: "replied", label: "Replies", query: "&replied=true" },
-  { id: "sent", label: "Sent", query: "&labels=sent" },
+  { id: "followups", label: "Follow-ups", query: "&followups=true" },
   { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false" },
+  { id: "sent", label: "Sent", query: "&labels=sent" },
   { id: "all", label: "All", query: "" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
-];
+] as const;
+type FilterId = (typeof FILTERS)[number]["id"];
+
 const ALL_DOMAINS = "__all__";
 
 interface Page {
   threads: Thread[];
   next_page_token: string | null;
-}
-
-/** A stable colour per address so threads from the same inbox are recognisable in a merged list. */
-const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-
-function InboxDot({ address }: { address: string }) {
-  return <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: `hsl(${hue(address)} 65% 50%)` }} aria-hidden />;
 }
 
 function InboxPicker({
@@ -71,7 +69,7 @@ function InboxPicker({
         </span>
         <ChevronDownIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")} />
       </button>
-      {open ? (
+      <Collapse open={open}>
         <div className="space-y-2 border-t border-border p-2">
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter inboxes" aria-label="Filter inboxes" className="h-8" />
           <div className="flex gap-1">
@@ -99,7 +97,7 @@ function InboxPicker({
             {!shown.length ? <li className="px-2 py-3 text-center text-xs text-muted-foreground">No inboxes match.</li> : null}
           </ul>
         </div>
-      ) : null}
+      </Collapse>
     </div>
   );
 }
@@ -111,7 +109,7 @@ function MergedMail() {
   const { data: everyInbox, isLoading: loadingInboxes } = useAllInboxes();
   const [podId] = usePodFilter();
   const all = useMemo(() => (everyInbox && podId ? everyInbox.filter((i) => i.pod_id === podId) : everyInbox), [everyInbox, podId]);
-  const [filter, setFilter] = useState("inbox");
+  const [filter, setFilter] = useState<FilterId>("inbox");
   const { data: org } = useApiData<Organization>("/v0/organizations");
 
   const known = useMemo(() => new Set((all ?? []).map((i) => i.inbox_id)), [all]);
@@ -191,19 +189,7 @@ function MergedMail() {
             </Select>
           ) : null}
           {loadingInboxes ? <Skeleton className="h-10 w-full" /> : <InboxPicker inboxes={pickerRows} picked={picked} onChange={(ids) => go({ inboxes: ids, thread: null })} />}
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter threads">
-            {FILTERS.map((x) => (
-              <button
-                key={x.id}
-                role="tab"
-                aria-selected={filter === x.id}
-                onClick={() => setFilter(x.id)}
-                className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", filter === x.id && "bg-accent text-foreground")}
-              >
-                {x.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs id="mail-filter" label="Filter threads" options={FILTERS.map((x) => ({ id: x.id, label: x.label }))} value={filter} onChange={setFilter} />
           <div className="min-h-0 flex-1 overflow-y-auto">
             {isLoading || loadingInboxes ? (
               <div className="space-y-2">
@@ -212,45 +198,18 @@ function MergedMail() {
                 ))}
               </div>
             ) : !threads.length ? (
-              <p className="px-2 py-10 text-center text-sm text-muted-foreground">No threads here.</p>
+              <p className="flex flex-col items-center gap-2 px-2 py-12 text-center text-sm text-muted-foreground">
+                <MailOpenIcon className="animate-float size-5" />
+                {filter === "followups" ? "No threads with follow-ups." : filter === "replied" ? "No replies yet." : "No threads here."}
+              </p>
             ) : (
-              <ul className="space-y-0.5">
-                {threads.map((t) => {
-                  const unread = t.labels.includes("unread");
-                  const active = selectedThread === t.thread_id;
-                  const sent = t.last_direction === "outbound";
-                  const them = [...t.senders, ...t.recipients].filter((s) => !s.toLowerCase().includes(t.inbox_id));
-                  const who = displayName(them[0] ?? t.senders[0] ?? t.inbox_id);
-                  return (
-                    <li key={t.thread_id}>
-                      <button
-                        onClick={() => go({ thread: { id: t.thread_id, inbox: t.inbox_id } })}
-                        aria-current={active ? "true" : undefined}
-                        className={cn("w-full rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-accent", active && "bg-accent")}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <p className={cn("truncate text-sm", unread ? "font-semibold" : "text-foreground/90")}>
-                            {unread ? <span className="mr-1.5 inline-block size-1.5 rounded-full bg-brand align-middle" aria-label="Unread" /> : null}
-                            {who}
-                          </p>
-                          <span className="shrink-0 text-[11px] text-muted-foreground" title={timeAgo(t.timestamp)}>
-                            {shortTime(t.timestamp)}
-                          </span>
-                        </div>
-                        <p className={cn("truncate text-[13px]", unread && "font-medium")}>{t.subject || "(no subject)"}</p>
-                        <p className="truncate text-xs text-muted-foreground">{t.preview}</p>
-                        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <InboxDot address={t.inbox_id} />
-                          <span className="min-w-0 flex-1 truncate font-mono">{t.inbox_id}</span>
-                          {sent ? <ArrowUpRightIcon className="size-3 shrink-0 text-brand" aria-label="Last message sent" /> : t.last_direction ? <ArrowDownLeftIcon className="size-3 shrink-0" aria-label="Last message received" /> : null}
-                          {t.has_attachments ? <PaperclipIcon className="size-3 shrink-0" /> : null}
-                          {t.message_count > 1 ? <span className="font-mono">{t.message_count}</span> : null}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <ThreadRows
+                threads={threads}
+                selected={selectedThread}
+                onSelect={(t) => go({ thread: { id: t.thread_id, inbox: t.inbox_id } })}
+                listKey={`${filter}|${base}`}
+                group="mail"
+              />
             )}
             {more ? (
               <div className="py-3 text-center">
@@ -272,7 +231,10 @@ function MergedMail() {
               onDeleted={() => (go({ thread: null }), mutate())}
             />
           ) : (
-            <div className="flex h-full min-h-48 items-center justify-center rounded-lg border border-dashed border-border p-10 text-sm text-muted-foreground">Select a thread to read it.</div>
+            <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border p-10 text-sm text-muted-foreground">
+              <MousePointerClickIcon className="animate-float size-5" />
+              Select a thread to see the conversation.
+            </div>
           )}
         </div>
       </div>

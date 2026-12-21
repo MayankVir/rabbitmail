@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { ConfirmDelete, CopyButton, EmptyState, PageHeader, Pager, StatusBadge, toastError } from "@/components/common";
+import { ConfirmDelete, CopyButton, EmptyState, PageHeader, Pager, StatusBadge, toastError, SegmentedTabs } from "@/components/common";
 import { podParam, useApi, useApiData, usePodFilter } from "@/components/session";
 import type { Domain, Organization } from "@/lib/types";
 import { enc } from "@/lib/api";
@@ -291,19 +291,7 @@ export default function DomainsPage() {
         <EmptyState icon={<GlobeIcon />} title="No custom domains" description="Inboxes use the shared domain until you add your own." action={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       ) : (
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter by status">
-            {STATUS_TABS.map((t) => (
-              <button
-                key={t.id}
-                role="tab"
-                aria-selected={status === t.id}
-                onClick={() => (setStatus(t.id), reset())}
-                className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", status === t.id && "bg-accent text-foreground")}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs id="domain-status" label="Filter by status" options={STATUS_TABS} value={status} onChange={(v) => (setStatus(v), reset())} />
           <div className="overflow-x-auto rounded-lg border border-border">
             <Table>
               <TableHeader>

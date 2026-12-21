@@ -12,12 +12,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, Pager, StatusBadge, toastError } from "@/components/common";
+import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, Pager, StatusBadge, toastError, SegmentedTabs } from "@/components/common";
 import { useAllInboxes, useApi, useApiData, usePodFilter } from "@/components/session";
 import type { Domain, Inbox, Pod } from "@/lib/types";
 import { enc } from "@/lib/api";
 import { dateTime, timeAgo } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 const SHARED = "__shared__";
 const NO_POD = "__none__";
@@ -229,43 +228,27 @@ export default function InboxesPage() {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Input placeholder="Filter by address or name" value={filter} onChange={(e) => (setFilter(e.target.value), setPage(0))} className="max-w-xs" aria-label="Filter inboxes" />
-            <div className="flex gap-1" role="tablist" aria-label="Sort inboxes">
-              {(
-                [
-                  ["activity", "Latest activity"],
-                  ["created", "Newest created"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  role="tab"
-                  aria-selected={sort === id}
-                  onClick={() => (setSort(id), setPage(0))}
-                  className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", sort === id && "bg-accent text-foreground")}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-1" role="tablist" aria-label="Filter by replies">
-              {(
-                [
-                  ["all", "All"],
-                  ["replied", "Got replies"],
-                  ["quiet", "No replies"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  role="tab"
-                  aria-selected={show === id}
-                  onClick={() => (setShow(id), setPage(0))}
-                  className={cn("rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground", show === id && "bg-accent text-foreground")}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              id="inbox-sort"
+              label="Sort inboxes"
+              options={[
+                { id: "activity", label: "Latest activity" },
+                { id: "created", label: "Newest created" },
+              ]}
+              value={sort}
+              onChange={(v) => (setSort(v), setPage(0))}
+            />
+            <SegmentedTabs
+              id="inbox-replies"
+              label="Filter by replies"
+              options={[
+                { id: "all", label: "All" },
+                { id: "replied", label: "Got replies" },
+                { id: "quiet", label: "No replies" },
+              ]}
+              value={show}
+              onChange={(v) => (setShow(v), setPage(0))}
+            />
           </div>
           {selected.size > 0 ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-accent/50 px-3 py-2" role="status">

@@ -204,3 +204,34 @@ describe("metadata on mail", () => {
     expect(upd.body.campaign_id).toBeNull();
   });
 });
+
+describe("conversation stats", () => {
+  it("counts follow-ups before the first reply, replies, and filters on them", async () => {
+    const key = await enterpriseOrg();
+    const d = await h.call("POST", "/v0/domains", { key, body: { domain: "seq.example", inbox_count: 1 } });
+    await verifyDomain("seq.example");
+    const inbox = d.body.inboxes[0].email;
+    const first = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "One" } });
+    h.advance(86_400_000);
+    await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", thread_id: first.body.thread_id, text: "Bump" } });
+    await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "other@client.test", subject: "Solo", text: "x" } });
+
+    let list = (await h.call("GET", "/v0/threads", { key })).body.threads;
+    const seq = () => list.find((t: any) => t.thread_id === first.body.thread_id);
+    expect(seq()).toMatchObject({ outbound_count: 2, inbound_count: 0, followup_count: 1, first_reply_at: null });
+    expect((await h.call("GET", "/v0/threads?followups=true", { key })).body.threads.map((t: any) => t.thread_id)).toEqual([first.body.thread_id]);
+
+    const msg = (await h.call("GET", `/v0/inboxes/${inbox}/messages/${first.body.message_id}`, { key })).body;
+    h.advance(3_600_000);
+    await h.inbound(await h.composeInbound({ from: "lead@client.test", to: [inbox], subject: "Re: Hi", text: "Yes", inReplyTo: msg.rfc_message_id }), [inbox]);
+    h.advance(3_600_000);
+    await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", thread_id: first.body.thread_id, text: "Great" } });
+
+    list = (await h.call("GET", "/v0/threads", { key })).body.threads;
+    // The answer after the reply is a reply of ours, not another follow-up.
+    expect(seq()).toMatchObject({ outbound_count: 3, inbound_count: 1, followup_count: 1 });
+    expect(seq().first_reply_at).toBeTruthy();
+    const detail = (await h.call("GET", `/v0/threads/${first.body.thread_id}`, { key })).body;
+    expect(detail).toMatchObject({ followup_count: 1, inbound_count: 1 });
+  });
+});

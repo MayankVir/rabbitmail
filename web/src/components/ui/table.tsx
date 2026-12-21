@@ -32,7 +32,7 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
   return (
     <tbody
       data-slot="table-body"
-      className={cn("[&_tr:last-child]:border-0", className)}
+      className={cn("[&_tr:last-child]:border-0 [&>tr]:animate-in [&>tr]:fade-in-0 [&>tr]:duration-300", className)}
       {...props}
     />
   )

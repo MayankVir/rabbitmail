@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsUpDownIcon, CodeIcon, FileIcon, Loader2Icon, PaperclipIcon, PenSquareIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, ClockIcon, CodeIcon, CornerDownRightIcon, FileIcon, ForwardIcon, InboxIcon, Loader2Icon, MailIcon, MessageSquareReplyIcon, PaperclipIcon, PenSquareIcon, RepeatIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,9 @@ import { ConfirmDelete, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
 import type { Message, Pod, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
-import { bytes, dateTime, displayName, initials, parseAddress, shortTime } from "@/lib/format";
+import { bytes, dateTime, displayName, initials, parseAddress, shortTime, span } from "@/lib/format";
+import { conversationSteps, replyLatency, threadState, type Step, type StepKind } from "@/lib/conversation";
+import { AnimatePresence, EASE, motion } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 const SYSTEM_LABELS = new Set(["sent", "received"]);
@@ -50,20 +52,41 @@ function HtmlBody({ html }: { html: string }) {
   );
 }
 
-/** Collapsed one-line view of an older message; click to expand. */
-function MessageRow({ m, onOpen }: { m: Message; onOpen: () => void }) {
+const STEP_STYLES: Record<StepKind, { chip: string; node: string; icon: typeof MailIcon }> = {
+  first: { chip: "border-info/30 bg-info/10 text-info", node: "bg-info/15 text-info", icon: MailIcon },
+  followup: { chip: "border-warning/30 bg-warning/10 text-warning", node: "bg-warning/15 text-warning", icon: RepeatIcon },
+  reply: { chip: "border-success/30 bg-success/10 text-success", node: "bg-success/15 text-success", icon: MessageSquareReplyIcon },
+  answer: { chip: "border-brand/30 bg-brand/10 text-brand", node: "bg-brand/15 text-brand", icon: CornerDownRightIcon },
+  received: { chip: "border-border bg-muted text-muted-foreground", node: "bg-muted text-muted-foreground", icon: InboxIcon },
+};
+
+export function StepChip({ step, className }: { step: Step; className?: string }) {
+  return <span className={cn("inline-flex items-center rounded-md border px-1.5 py-px text-[10.5px] font-medium", STEP_STYLES[step.kind].chip, className)}>{step.label}</span>;
+}
+
+/** The timeline node for one message: its step's icon in the step's colour. */
+function StepNode({ step, unread }: { step: Step; unread?: boolean }) {
+  const Icon = STEP_STYLES[step.kind].icon;
+  return (
+    <span className={cn("absolute left-0 top-2.5 z-10 flex size-8 items-center justify-center rounded-full ring-4 ring-background", STEP_STYLES[step.kind].node, unread && "animate-ping-soft")}>
+      <Icon className="size-3.5" />
+    </span>
+  );
+}
+
+/** Collapsed one-line view of a message; click to expand. */
+function MessageRow({ m, step, onOpen }: { m: Message; step: Step; onOpen: () => void }) {
   const outbound = m.direction === "outbound";
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent"
+      className="hover-lift flex w-full items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left hover:border-foreground/15"
     >
-      <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold", outbound ? "bg-brand/15 text-brand" : "bg-muted text-muted-foreground")}>
-        {initials(parseAddress(m.from).address)}
-      </span>
-      <span className="w-40 shrink-0 truncate text-sm font-medium">{outbound ? "You" : displayName(m.from)}</span>
+      <span className="w-36 shrink-0 truncate text-sm font-medium">{outbound ? "You" : displayName(m.from)}</span>
+      <StepChip step={step} className="hidden shrink-0 sm:inline-flex" />
       <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{m.preview ?? ""}</span>
+      {m.has_attachments ? <PaperclipIcon className="size-3.5 shrink-0 text-muted-foreground" /> : null}
       <time className="shrink-0 text-xs text-muted-foreground" dateTime={m.timestamp}>
         {shortTime(m.timestamp)}
       </time>
@@ -71,7 +94,7 @@ function MessageRow({ m, onOpen }: { m: Message; onOpen: () => void }) {
   );
 }
 
-export function MessageCard({ m, inbox, onCollapse }: { m: Message; inbox: string; onCollapse?: () => void }) {
+export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox: string; step?: Step; onCollapse?: () => void }) {
   const api = useApi();
   const [showFull, setShowFull] = useState(false);
   const noText = !(m.text ?? m.extracted_text)?.trim();
@@ -90,16 +113,24 @@ export function MessageCard({ m, inbox, onCollapse }: { m: Message; inbox: strin
   }
 
   return (
-    <article className={cn("rounded-lg border border-border bg-card p-4", outbound && "border-l-2 border-l-brand")}>
+    <article
+      className={cn(
+        "rounded-lg border bg-card p-4 shadow-[0_1px_0_0_color-mix(in_oklch,var(--foreground)_4%,transparent)]",
+        step?.kind === "reply" ? "border-success/35" : "border-border",
+      )}
+    >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-start gap-3">
-          <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold", outbound ? "bg-brand/15 text-brand" : "bg-muted text-muted-foreground")}>
-            {initials(parseAddress(m.from).address)}
-          </span>
+          {step ? null : (
+            <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold", outbound ? "bg-brand/15 text-brand" : "bg-muted text-muted-foreground")}>
+              {initials(parseAddress(m.from).address)}
+            </span>
+          )}
           <div className="min-w-0 text-sm">
-            <p className="truncate">
-              <span className="font-medium">{displayName(m.from)}</span>
-              {parseAddress(m.from).name ? <span className="ml-1.5 text-xs text-muted-foreground">&lt;{parseAddress(m.from).address}&gt;</span> : null}
+            <p className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium">{outbound && step ? "You" : displayName(m.from)}</span>
+              {step ? <StepChip step={step} /> : null}
+              {!step && parseAddress(m.from).name ? <span className="text-xs text-muted-foreground">&lt;{parseAddress(m.from).address}&gt;</span> : null}
             </p>
             <p className="truncate text-xs text-muted-foreground">
               to {m.to.map(displayName).join(", ")}
@@ -118,7 +149,7 @@ export function MessageCard({ m, inbox, onCollapse }: { m: Message; inbox: strin
           </time>
           {onCollapse ? (
             <Button variant="ghost" size="icon-xs" aria-label="Collapse message" onClick={onCollapse} className="text-muted-foreground">
-              <ChevronsUpDownIcon />
+              <ChevronsDownUpIcon />
             </Button>
           ) : null}
         </div>
@@ -172,7 +203,8 @@ export function MessageCard({ m, inbox, onCollapse }: { m: Message; inbox: strin
   );
 }
 
-export function ReplyBox({ inbox, message, onSent }: { inbox: string; message: Message; onSent: () => void }) {
+/** Answer the latest reply, or, when nobody has replied yet, send a follow-up in the same thread. */
+export function ReplyBox({ inbox, message, followUp = false, onSent }: { inbox: string; message: Message; followUp?: boolean; onSent: () => void }) {
   const api = useApi();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"reply" | "reply-all" | null>(null);
@@ -188,7 +220,7 @@ export function ReplyBox({ inbox, message, onSent }: { inbox: string; message: M
         body: { text },
         headers: { "idempotency-key": crypto.randomUUID() },
       });
-      toast.success("Reply sent");
+      toast.success(followUp ? "Follow-up sent" : "Reply sent");
       setText("");
       onSent();
     } catch (err) {
@@ -199,15 +231,15 @@ export function ReplyBox({ inbox, message, onSent }: { inbox: string; message: M
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3">
+    <div className="rounded-lg border border-border bg-card p-3 transition-shadow duration-200 focus-within:border-ring/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_15%,transparent)]">
       <Label htmlFor="reply" className="sr-only">
-        Reply
+        {followUp ? "Follow-up" : "Reply"}
       </Label>
       <Textarea
         id="reply"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder={`Reply to ${message.direction === "inbound" ? message.from : message.to.join(", ")}`}
+        placeholder={followUp ? `Follow up with ${message.to.map(displayName).join(", ")}` : `Reply to ${message.direction === "inbound" ? displayName(message.from) : message.to.join(", ")}`}
         className="min-h-24 resize-y border-0 bg-transparent p-1 shadow-none focus-visible:ring-0"
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send("reply");
@@ -216,15 +248,15 @@ export function ReplyBox({ inbox, message, onSent }: { inbox: string; message: M
       <div className="mt-2 flex items-center justify-between gap-2">
         <span className="hidden text-xs text-muted-foreground sm:inline">⌘/Ctrl + Enter to send</span>
         <div className="flex gap-2">
-          {others.length ? (
+          {others.length && !followUp ? (
             <Button variant="outline" size="sm" disabled={!text.trim() || !!busy} onClick={() => send("reply-all")}>
               {busy === "reply-all" ? <Loader2Icon className="animate-spin" /> : <ReplyAllIcon />}
               Reply all
             </Button>
           ) : null}
           <Button size="sm" disabled={!text.trim() || !!busy} onClick={() => send("reply")}>
-            {busy === "reply" ? <Loader2Icon className="animate-spin" /> : <ReplyIcon />}
-            Reply
+            {busy === "reply" ? <Loader2Icon className="animate-spin" /> : followUp ? <ForwardIcon /> : <ReplyIcon />}
+            {followUp ? "Send follow-up" : "Reply"}
           </Button>
         </div>
       </div>
@@ -378,7 +410,48 @@ function ThreadMeta({ t }: { t: Thread }) {
   );
 }
 
-/** One thread with every message and a reply box. `inbox` is the address the thread lives in. */
+/** Counts in the thread header: our emails, follow-ups and replies, and how long the lead took. */
+function ConversationStrip({ t, messages }: { t: Thread; messages: Message[] }) {
+  const state = threadState(t);
+  const latency = replyLatency(t, messages);
+  const items = [
+    { label: "sent", value: t.outbound_count ?? messages.filter((m) => m.direction === "outbound").length, icon: SendIcon },
+    { label: t.followup_count === 1 ? "follow-up" : "follow-ups", value: t.followup_count ?? 0, icon: RepeatIcon },
+    { label: t.inbound_count === 1 ? "reply" : "replies", value: t.inbound_count ?? 0, icon: MessageSquareReplyIcon },
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+      {items.map(({ label, value, icon: Icon }) => (
+        <span key={label} className="inline-flex items-center gap-1.5">
+          <Icon className="size-3.5" />
+          <span className="font-mono font-semibold text-foreground tabular-nums">{value}</span> {label}
+        </span>
+      ))}
+      {latency ? (
+        <span className="inline-flex items-center gap-1.5 text-success">
+          <ClockIcon className="size-3.5" /> {latency}
+        </span>
+      ) : state?.kind === "awaiting" ? (
+        <span className="inline-flex items-center gap-1.5 text-warning">
+          <ClockIcon className="size-3.5" /> {state.label}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** "3 days later" between two messages that are far apart. */
+function Gap({ from, to }: { from: string; to: string }) {
+  const ms = Date.parse(to) - Date.parse(from);
+  if (ms < 3 * 3600_000) return null;
+  return (
+    <li className="relative flex items-center gap-2 py-0.5 pl-10 text-[11px] text-muted-foreground" aria-hidden>
+      <ClockIcon className="size-3" /> {span(ms)} later
+    </li>
+  );
+}
+
+/** One thread as a conversation timeline (first email → follow-ups → replies) with a reply box. */
 export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: string; threadId: string; onBack: () => void; onDeleted: () => void }) {
   const api = useApi();
   const { data: t, mutate, error } = useApiData<Thread>(`/v0/inboxes/${enc(inbox)}/threads/${threadId}`, { refreshInterval: 10_000 });
@@ -396,77 +469,140 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
   }, [t, api, inbox, mutate]);
 
   if (error) return <p className="text-sm text-destructive">{error.message}</p>;
-  if (!t) return <Skeleton className="h-64 w-full" />;
+  if (!t) {
+    return (
+      <div className="space-y-3">
+        <Skeleton className="h-7 w-2/3" />
+        <Skeleton className="h-4 w-1/3" />
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="ml-10 h-20" />
+        ))}
+      </div>
+    );
+  }
   const messages = t.messages ?? [];
-  const last = messages.at(-1);
-  const lastInbound = [...messages].reverse().find((m) => m.direction === "inbound") ?? last;
-  // By default the newest message and any unread ones are open; the rest are one-line rows.
-  const isOpen = (m: Message, i: number) => toggled[m.message_id] ?? (i === messages.length - 1 || m.labels.includes("unread"));
+  const steps = conversationSteps(messages);
+  const lastInbound = [...messages].reverse().find((m) => m.direction === "inbound" && !m.labels.includes("spam"));
+  const lastOutbound = [...messages].reverse().find((m) => m.direction === "outbound");
+  const replyTarget = lastInbound ?? lastOutbound ?? messages.at(-1);
+  // Newest message, unread ones and every reply open by default; follow-ups stay one line.
+  const isOpen = (m: Message, i: number) => toggled[m.message_id] ?? (i === messages.length - 1 || m.labels.includes("unread") || steps[i].kind === "reply");
   // Long threads hide the middle behind one "N earlier messages" row.
-  const hideMiddle = !showAll && messages.length > 4;
+  const hideMiddle = !showAll && messages.length > 5;
   const people = Array.from(new Set(messages.flatMap((m) => [m.from, ...m.to, ...m.cc]).map((a) => parseAddress(a).address))).filter((a) => a !== inbox);
+  const allOpen = messages.every((m, i) => isOpen(m, i));
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
-        <div className="flex min-w-0 items-start gap-2">
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back to threads">
-            <ArrowLeftIcon />
-          </Button>
-          <div className="min-w-0 space-y-1">
-            <h2 className="text-lg font-semibold leading-snug break-words">{t.subject || "(no subject)"}</h2>
-            <p className="text-xs text-muted-foreground">
-              <span className="font-mono">{inbox}</span>
-              {people.length ? <> ↔ {people.slice(0, 3).join(", ")}{people.length > 3 ? ` +${people.length - 3}` : ""}</> : null}
-              {" · "}
-              {messages.length} message{messages.length === 1 ? "" : "s"}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {t.labels.filter((l) => l !== "unread" && !SYSTEM_LABELS.has(l)).map((l) => (
-                <StatusBadge key={l} status={l} />
-              ))}
+    <motion.div initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.22, ease: EASE }} className="space-y-4">
+      <div className="space-y-3 border-b border-border pb-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2">
+            <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back to threads">
+              <ArrowLeftIcon />
+            </Button>
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-lg font-semibold leading-snug break-words">{t.subject || "(no subject)"}</h2>
+              <p className="text-xs text-muted-foreground">
+                <span className="font-mono">{inbox}</span>
+                {people.length ? <> ↔ {people.slice(0, 3).join(", ")}{people.length > 3 ? ` +${people.length - 3}` : ""}</> : null}
+              </p>
             </div>
-            <ThreadMeta t={t} />
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {messages.length > 1 ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                aria-label={allOpen ? "Collapse all" : "Expand all"}
+                onClick={() => {
+                  setShowAll(true);
+                  setToggled(Object.fromEntries(messages.map((m) => [m.message_id, !allOpen])));
+                }}
+              >
+                {allOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
+              </Button>
+            ) : null}
+            <ConfirmDelete
+              title="Delete this thread?"
+              description="Every message in the thread and its attachments are deleted permanently."
+              onConfirm={async () => {
+                await api(`/v0/inboxes/${enc(inbox)}/threads/${threadId}`, { method: "DELETE" });
+                toast.success("Thread deleted");
+                onDeleted();
+              }}
+              trigger={
+                <Button variant="ghost" size="icon-sm" aria-label="Delete thread" className="text-muted-foreground hover:text-destructive">
+                  <Trash2Icon />
+                </Button>
+              }
+            />
           </div>
         </div>
-        <ConfirmDelete
-          title="Delete this thread?"
-          description="Every message in the thread and its attachments are deleted permanently."
-          onConfirm={async () => {
-            await api(`/v0/inboxes/${enc(inbox)}/threads/${threadId}`, { method: "DELETE" });
-            toast.success("Thread deleted");
-            onDeleted();
-          }}
-          trigger={
-            <Button variant="ghost" size="icon-sm" aria-label="Delete thread" className="text-muted-foreground hover:text-destructive">
-              <Trash2Icon />
-            </Button>
-          }
-        />
+        <ConversationStrip t={t} messages={messages} />
+        {t.labels.some((l) => l !== "unread" && !SYSTEM_LABELS.has(l)) ? (
+          <div className="flex flex-wrap gap-1.5">
+            {t.labels.filter((l) => l !== "unread" && !SYSTEM_LABELS.has(l)).map((l) => (
+              <StatusBadge key={l} status={l} />
+            ))}
+          </div>
+        ) : null}
+        <ThreadMeta t={t} />
       </div>
-      <div className="space-y-2">
+
+      <ol className="relative space-y-2.5">
+        <span className="absolute top-4 bottom-4 left-[15px] w-px bg-gradient-to-b from-border via-border to-transparent" aria-hidden />
         {messages.map((m, i) => {
           if (hideMiddle && i > 0 && i < messages.length - 2) {
             if (i !== 1) return null;
             return (
-              <button
-                key="more"
-                type="button"
-                onClick={() => setShowAll(true)}
-                className="w-full rounded-lg border border-dashed border-border py-1.5 text-center text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                {messages.length - 3} earlier message{messages.length - 3 === 1 ? "" : "s"}
-              </button>
+              <li key="more" className="relative pl-10">
+                <button
+                  type="button"
+                  onClick={() => setShowAll(true)}
+                  className="w-full rounded-lg border border-dashed border-border py-1.5 text-center text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {messages.length - 3} earlier message{messages.length - 3 === 1 ? "" : "s"}
+                </button>
+              </li>
             );
           }
-          return isOpen(m, i) ? (
-            <MessageCard key={m.message_id} m={m} inbox={inbox} onCollapse={messages.length > 1 ? () => setToggled((x) => ({ ...x, [m.message_id]: false })) : undefined} />
-          ) : (
-            <MessageRow key={m.message_id} m={m} onOpen={() => setToggled((x) => ({ ...x, [m.message_id]: true }))} />
-          );
+          const open = isOpen(m, i);
+          const prev = messages[i - 1];
+          return [
+            prev && !(hideMiddle && i === messages.length - 2) ? <Gap key={`gap-${m.message_id}`} from={prev.timestamp} to={m.timestamp} /> : null,
+            <motion.li
+              key={m.message_id}
+              layout="position"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22, ease: EASE, delay: Math.min(i, 6) * 0.03 }}
+              className="relative pl-10"
+            >
+              <StepNode step={steps[i]} unread={m.labels.includes("unread")} />
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div key={open ? "card" : "row"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+                  {open ? (
+                    <MessageCard
+                      m={m}
+                      inbox={inbox}
+                      step={steps[i]}
+                      onCollapse={messages.length > 1 ? () => setToggled((x) => ({ ...x, [m.message_id]: false })) : undefined}
+                    />
+                  ) : (
+                    <MessageRow m={m} step={steps[i]} onOpen={() => setToggled((x) => ({ ...x, [m.message_id]: true }))} />
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </motion.li>,
+          ];
         })}
-      </div>
-      {lastInbound ? <ReplyBox inbox={inbox} message={lastInbound} onSent={() => mutate()} /> : null}
-    </div>
+      </ol>
+      {replyTarget ? (
+        <div className="pl-10">
+          <ReplyBox inbox={inbox} message={replyTarget} followUp={!lastInbound && !!lastOutbound} onSent={() => mutate()} />
+        </div>
+      ) : null}
+    </motion.div>
   );
 }

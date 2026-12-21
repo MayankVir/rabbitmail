@@ -146,6 +146,12 @@ export interface Thread {
   last_message_id: string | null;
   /** Direction of the newest message; only on list responses. */
   last_direction?: "inbound" | "outbound" | null;
+  /** Conversation shape: emails we sent, replies received (spam excluded), follow-ups before the first reply. */
+  outbound_count?: number;
+  inbound_count?: number;
+  followup_count?: number;
+  first_reply_at?: string | null;
+  last_outbound_at?: string | null;
   timestamp: string;
   created_at: string;
   messages?: Message[];

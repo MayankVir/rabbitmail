@@ -55,3 +55,14 @@ export function shortTime(iso: string): string {
   if (now.getTime() - d.getTime() < 6 * 86400_000) return d.toLocaleDateString(undefined, { weekday: "short" });
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
+
+/** "3 days", "5 hours", "12 min" for a span in milliseconds. */
+export function span(ms: number): string {
+  const m = Math.round(Math.abs(ms) / 60_000);
+  if (m < 60) return `${Math.max(1, m)} min`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} hour${h === 1 ? "" : "s"}`;
+  const d = Math.round(h / 24);
+  if (d < 60) return `${d} days`;
+  return `${Math.round(d / 30)} months`;
+}

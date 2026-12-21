@@ -35,10 +35,31 @@ export function serializeThread(t: any) {
     has_attachments: t.has_attachments,
     last_message_id: t.last_message_id,
     ...(t.last_direction !== undefined ? { last_direction: t.last_direction } : {}),
+    // Conversation shape, on list and detail responses: our emails (the first one plus follow-ups) and replies.
+    ...(t.outbound_count !== undefined
+      ? {
+          outbound_count: t.outbound_count ?? 0,
+          inbound_count: t.inbound_count ?? 0,
+          followup_count: Math.max(0, (t.outbound_before_reply ?? t.outbound_count ?? 0) - 1),
+          first_reply_at: t.first_reply_at ?? null,
+          last_outbound_at: t.last_outbound_at ?? null,
+        }
+      : {}),
     timestamp: t.last_message_at,
     created_at: t.created_at,
   };
 }
+
+/** Per-thread conversation counts; `t` is the thread alias. Spam never counts as a reply. */
+const THREAD_STATS = `
+  SELECT count(*) FILTER (WHERE sm.direction = 'outbound')::int AS outbound_count,
+         count(*) FILTER (WHERE sm.direction = 'inbound' AND NOT ('spam' = ANY(sm.labels)))::int AS inbound_count,
+         min(sm.created_at) FILTER (WHERE sm.direction = 'inbound' AND NOT ('spam' = ANY(sm.labels))) AS first_reply_at,
+         max(sm.created_at) FILTER (WHERE sm.direction = 'outbound') AS last_outbound_at,
+         count(*) FILTER (WHERE sm.direction = 'outbound' AND NOT EXISTS (
+           SELECT 1 FROM messages r WHERE r.thread_id = sm.thread_id AND r.direction = 'inbound'
+              AND NOT ('spam' = ANY(r.labels)) AND r.created_at < sm.created_at))::int AS outbound_before_reply
+    FROM messages sm WHERE sm.thread_id = t.id`;
 
 export interface ThreadFilters {
   /** Domain name of the inbox, e.g. "outreach.example.com". */
@@ -50,6 +71,8 @@ export interface ThreadFilters {
   pod_id?: string;
   /** true = only threads that received at least one inbound message (i.e. a reply). */
   replied?: boolean;
+  /** true = only threads where we sent more than one email before any reply (follow-ups). */
+  followups?: boolean;
   meta?: MetadataFilters;
 }
 
@@ -101,6 +124,7 @@ export async function listThreads(
     const has = `EXISTS (SELECT 1 FROM messages rm WHERE rm.thread_id = t.id AND rm.direction = 'inbound' AND NOT ('spam' = ANY(rm.labels)))`;
     where.push(filters.replied ? has : `NOT ${has}`);
   }
+  if (filters.followups !== undefined) where.push(filters.followups ? "st.outbound_before_reply >= 2" : "st.outbound_before_reply < 2");
   appendListFilters(where, params, q, "t.last_message_at", "t.labels");
   appendMetadataFilters(where, params, filters.meta, "t");
   const cur = decodeCursor(q.page_token);
@@ -111,8 +135,9 @@ export async function listThreads(
   params.push(q.limit + 1);
   const dir = q.ascending ? "ASC" : "DESC";
   const rows = await s.db.query<any>(
-    `SELECT t.*, i.address AS inbox_address, lm.direction AS last_direction
+    `SELECT t.*, i.address AS inbox_address, lm.direction AS last_direction, st.*
        FROM threads t JOIN inboxes i ON i.id = t.inbox_id LEFT JOIN messages lm ON lm.id = t.last_message_id
+       LEFT JOIN LATERAL (${THREAD_STATS}) st ON true
       WHERE ${where.join(" AND ")} ORDER BY t.last_message_at ${dir}, t.id ${dir} LIMIT $${params.length}::int`,
     params as any,
   );
@@ -138,7 +163,8 @@ export async function findThread(s: Services, a: Auth, threadId: string, inboxKe
     cond = ` AND ${f.sql}`;
   }
   const t = await s.db.one<any>(
-    `SELECT t.*, i.address AS inbox_address FROM threads t JOIN inboxes i ON i.id = t.inbox_id WHERE t.id = $1::uuid${cond}`,
+    `SELECT t.*, i.address AS inbox_address, st.* FROM threads t JOIN inboxes i ON i.id = t.inbox_id
+       LEFT JOIN LATERAL (${THREAD_STATS}) st ON true WHERE t.id = $1::uuid${cond}`,
     params as any,
   );
   if (!t) throw notFound("Thread");

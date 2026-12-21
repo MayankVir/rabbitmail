@@ -38,6 +38,7 @@ import { canManage, useApiData, useMe, usePodFilter, useRole, useSession } from 
 import { isUserSession } from "@/lib/api";
 import type { Organization, Pod } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { motion } from "@/components/motion";
 
 type Access = "all" | "manager" | "superadmin" | "user-manager";
 const NAV: { href: string; label: string; icon: typeof MailOpenIcon; access: Access }[] = [
@@ -68,7 +69,7 @@ function Brand() {
   );
 }
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function NavLinks({ onNavigate, scope = "side" }: { onNavigate?: () => void; scope?: string }) {
   const pathname = usePathname();
   const { session } = useSession();
   const role = useRole();
@@ -91,12 +92,17 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground",
-              active && "bg-sidebar-accent font-medium text-foreground",
+              "group relative flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent/60 hover:text-foreground",
+              active && "font-medium text-foreground",
             )}
           >
-            <Icon className={cn("size-4 shrink-0", active && "text-brand")} />
-            {label}
+            {active ? (
+              <motion.span layoutId={`nav-active-${scope}`} className="absolute inset-0 rounded-md bg-sidebar-accent" transition={{ type: "spring", stiffness: 500, damping: 40 }}>
+                <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-brand" />
+              </motion.span>
+            ) : null}
+            <Icon className={cn("relative size-4 shrink-0 transition-transform duration-200 group-hover:scale-110", active && "text-brand")} />
+            <span className="relative">{label}</span>
           </Link>
           </div>
         );
@@ -345,7 +351,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <OrgSwitcher onSwitch={() => setMenuOpen(false)} />
                   <PodSwitcher onSwitch={() => setMenuOpen(false)} />
                 </div>
-                <NavLinks onNavigate={() => setMenuOpen(false)} />
+                <NavLinks scope="sheet" onNavigate={() => setMenuOpen(false)} />
               </div>
               <OrgFooter />
             </SheetContent>

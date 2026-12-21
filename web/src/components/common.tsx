@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/lib/api";
+import { motion } from "@/components/motion";
 
 export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: React.ReactNode }) {
   return (
@@ -95,7 +96,7 @@ export function StatusBadge({ status, className }: { status: string; className?:
 export function EmptyState({ icon, title, description, action }: { icon: React.ReactNode; title: string; description: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 py-14 text-center">
-      <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-5">{icon}</div>
+      <div className="animate-float flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-5">{icon}</div>
       <div className="space-y-1">
         <p className="font-medium">{title}</p>
         <p className="max-w-sm text-sm text-muted-foreground">{description}</p>
@@ -225,6 +226,53 @@ export function Pager({
           <ChevronRightIcon />
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Pill tabs whose highlight slides to the selected option. `id` must be unique on the page
+ * (it names the shared layout animation).
+ */
+export function SegmentedTabs<T extends string>({
+  id,
+  options,
+  value,
+  onChange,
+  label,
+  className,
+}: {
+  id: string;
+  options: { id: T; label: React.ReactNode; count?: number }[];
+  value: T;
+  onChange: (v: T) => void;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className={cn("flex flex-wrap gap-0.5", className)}>
+      {options.map((o) => {
+        const active = o.id === value;
+        return (
+          <button
+            key={o.id}
+            role="tab"
+            type="button"
+            aria-selected={active}
+            onClick={() => onChange(o.id)}
+            className={cn(
+              "relative rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground",
+              active && "text-foreground",
+            )}
+          >
+            {active ? <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-md bg-accent ring-1 ring-border" transition={{ type: "spring", stiffness: 500, damping: 38 }} /> : null}
+            <span className="relative flex items-center gap-1.5">
+              {o.label}
+              {o.count !== undefined ? <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{o.count}</span> : null}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

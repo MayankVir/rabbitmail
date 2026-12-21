@@ -3,31 +3,34 @@
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { FileTextIcon, InboxIcon, Loader2Icon, MailOpenIcon, PaperclipIcon, SearchIcon, SendIcon } from "lucide-react";
+import { FileTextIcon, InboxIcon, Loader2Icon, MailOpenIcon, SearchIcon, SendIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConfirmDelete, CopyButton, EmptyState, StatusBadge, toastError } from "@/components/common";
+import { ConfirmDelete, CopyButton, EmptyState, SegmentedTabs, StatusBadge, toastError } from "@/components/common";
+import { ThreadRows } from "@/components/thread-list";
 import { ComposeDialog, ThreadView } from "@/components/mail";
 import { useApi, useApiData } from "@/components/session";
 import type { Draft, Inbox, Message, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
-import { dateTime, timeAgo } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const FILTERS = [
   { id: "all", label: "All", query: "" },
   { id: "unread", label: "Unread", query: "&labels=unread" },
+  { id: "replied", label: "Replies", query: "&replied=true" },
+  { id: "followups", label: "Follow-ups", query: "&followups=true" },
+  { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false" },
   { id: "sent", label: "Sent", query: "&labels=sent" },
-  { id: "replied", label: "Got replies", query: "&replied=true" },
-  { id: "no-reply", label: "No reply yet", query: "&labels=sent&replied=false" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
-];
+] as const;
+type FilterId = (typeof FILTERS)[number]["id"];
 
 function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: string | null; onSelect: (id: string) => void }) {
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<FilterId>("all");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const f = FILTERS.find((x) => x.id === filter)!;
@@ -47,22 +50,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
         <Input value={q} onChange={(e) => (setQ(e.target.value), !e.target.value && setSearch(""))} placeholder="Search mail" className="pl-8" aria-label="Search mail" />
       </form>
       {!search ? (
-        <div className="mt-2 flex flex-wrap gap-1" role="tablist" aria-label="Filter threads">
-          {FILTERS.map((x) => (
-            <button
-              key={x.id}
-              role="tab"
-              aria-selected={filter === x.id}
-              onClick={() => setFilter(x.id)}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground",
-                filter === x.id && "bg-accent text-foreground",
-              )}
-            >
-              {x.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs id="inbox-filter" label="Filter threads" className="mt-2" options={FILTERS.map((x) => ({ id: x.id, label: x.label }))} value={filter} onChange={setFilter} />
       ) : (
         <p className="mt-2 text-xs text-muted-foreground">Results for “{search}”</p>
       )}
@@ -95,37 +83,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
         ) : !data?.threads.length ? (
           <p className="px-2 py-10 text-center text-sm text-muted-foreground">No threads here.</p>
         ) : (
-          <ul className="space-y-0.5">
-            {data.threads.map((t) => {
-              const unread = t.labels.includes("unread");
-              return (
-                <li key={t.thread_id}>
-                  <button
-                    onClick={() => onSelect(t.thread_id)}
-                    aria-current={selected === t.thread_id ? "true" : undefined}
-                    className={cn(
-                      "w-full rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-accent",
-                      selected === t.thread_id && "bg-accent",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className={cn("truncate text-sm", unread ? "font-semibold" : "text-foreground/90")}>
-                        {unread ? <span className="mr-1.5 inline-block size-1.5 rounded-full bg-brand align-middle" aria-label="Unread" /> : null}
-                        {t.senders.filter((s) => s !== t.inbox_id)[0] ?? t.recipients[0] ?? t.senders[0]}
-                      </p>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(t.timestamp)}</span>
-                    </div>
-                    <p className="truncate text-[13px]">{t.subject || "(no subject)"}</p>
-                    <div className="flex items-center gap-1.5">
-                      <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t.preview}</p>
-                      {t.has_attachments ? <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" /> : null}
-                      {t.message_count > 1 ? <span className="font-mono text-[11px] text-muted-foreground">{t.message_count}</span> : null}
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <ThreadRows threads={data.threads} selected={selected} onSelect={(t) => onSelect(t.thread_id)} showInbox={false} listKey={filter} group="inbox" />
         )}
       </div>
     </div>
