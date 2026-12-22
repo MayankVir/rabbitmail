@@ -55,11 +55,15 @@ Follow it with `GET /v0/imports/{id}`:
 {
   "status": "running",
   "phase": "history",
+  "eta_seconds": 7800,
+  "messages_per_minute": 950,
   "totals": { "inboxes": 42, "inboxes_done": 17, "messages_listed": 18340, "messages_imported": 18322, "messages_existing": 18, "messages_failed": 0, "drafts": 6, "bytes": 912003311 },
   "report": { "domains": [...], "inboxes": { "readdressed": [...] }, "webhooks": [...], "api_keys_to_recreate": [...], "verification": {...} },
   "inboxes": [{ "inbox_id": "support@acme.com", "status": "done", "listed": 512, "imported": 512, "existing": 0, "failed": 0 }]
 }
 ```
+
+`eta_seconds` estimates the time left while history is copying, from the recent speed and the size of the inboxes finished so far. It is `null` until there is enough to go on. The importer copies several inboxes at once and adjusts its pace to AgentMail's rate limits by itself.
 
 `verification.ok` is true when every message AgentMail listed is here.
 

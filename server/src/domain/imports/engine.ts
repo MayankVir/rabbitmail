@@ -530,21 +530,64 @@ interface InboxCtx {
   pod_id: string | null;
 }
 
-/** One page of one inbox. Returns false when every inbox is done. */
+/**
+ * How many messages are copied at once. AgentMail publishes no number for its API limit, so the
+ * importer finds it: it starts moderate, widens after every round without a 429 and halves on one.
+ * Spread over up to MAX_LANES inboxes at a time, each copying several threads in parallel.
+ * Held in memory per import; after a restart it starts again from WIDTH_START.
+ */
+const WIDTH_MIN = 4;
+const WIDTH_START = 8;
+const WIDTH_MAX = 32;
+const MAX_LANES = 4;
+const widths = new Map<string, number>();
+
+/** Throughput samples ({t: epoch ms, n: messages listed so far}) for the time-left estimate. */
+const PROGRESS_WINDOW_MS = 10 * 60_000;
+const progress = new Map<string, { t: number; n: number }[]>();
+
+/** One round: one page from each of up to MAX_LANES inboxes, in parallel. Returns false when every inbox is done. */
 async function historyStep(ctx: Ctx): Promise<boolean> {
   const { s, imp, am } = ctx;
-  const item = await s.db.one<ItemRow>(
+  const width = widths.get(imp.id) ?? WIDTH_START;
+  const lanes = Math.max(1, Math.min(MAX_LANES, Math.round(width / 4)));
+  const threads = Math.max(2, Math.ceil(width / lanes));
+  const items = await s.db.query<ItemRow>(
     `SELECT * FROM import_inboxes WHERE import_id = $1::uuid AND status IN ('pending', 'messages', 'drafts')
-      ORDER BY (status = 'pending'), address LIMIT 1`,
-    [imp.id],
+      ORDER BY (status = 'pending'), address LIMIT $2::int`,
+    [imp.id, lanes],
   );
-  if (!item) return false;
+  if (!items.length) return false;
+  const throttledBefore = am.stats.throttled;
+  try {
+    await pool(items, lanes, (item) => inboxPage(ctx, item, threads));
+  } finally {
+    const hit = am.stats.throttled > throttledBefore;
+    widths.set(imp.id, hit ? Math.max(WIDTH_MIN, Math.floor(width / 2)) : Math.min(WIDTH_MAX, width + 4));
+    await recordProgress(ctx).catch(() => undefined);
+  }
+  return true;
+}
+
+async function recordProgress(ctx: Ctx) {
+  const { s, imp } = ctx;
+  const row = await s.db.one<{ n: number }>("SELECT coalesce(sum(listed), 0)::int AS n FROM import_inboxes WHERE import_id = $1::uuid", [imp.id]);
+  const now = Date.now();
+  const seed = (imp.report?.progress as { t: number; n: number }[] | undefined) ?? [];
+  const samples = [...(progress.get(imp.id) ?? seed), { t: now, n: row?.n ?? 0 }].filter((x) => now - x.t <= PROGRESS_WINDOW_MS).slice(-40);
+  progress.set(imp.id, samples);
+  await report(s, imp, { progress: samples });
+}
+
+/** One page of one inbox (or its drafts once the messages are done). */
+async function inboxPage(ctx: Ctx, item: ItemRow, threads: number): Promise<void> {
+  const { s, imp, am } = ctx;
   const inbox = item.inbox_id
     ? await s.db.one<InboxCtx>("SELECT id, address, org_id, pod_id FROM inboxes WHERE id = $1::uuid", [item.inbox_id])
     : null;
   if (!inbox) {
     await setItem(s, item, { status: "failed", error: "The inbox was deleted here" });
-    return true;
+    return;
   }
 
   if (item.status === "pending") {
@@ -559,12 +602,31 @@ async function historyStep(ctx: Ctx): Promise<boolean> {
     const tally = { listed: page.items.length, imported: 0, existing: 0, failed: 0, bytes: 0 };
     const failures: { source_id: string; error: string }[] = [];
     // Messages of one thread run in order (threads are created on first sight); threads run in parallel.
+    // Already copied (an earlier run of this page): one lookup for the whole page.
+    const known = new Set(
+      page.items.length
+        ? (
+            await s.db.query<{ source_id: string }>(
+              `SELECT source_id FROM import_id_map
+                WHERE org_id IN ($1::uuid, (SELECT staging_for FROM organizations WHERE id = $1::uuid))
+                  AND source = $2 AND kind = 'message' AND source_id = ANY($3::text[])`,
+              [imp.org_id, SOURCE, page.items.map((m) => m.message_id)],
+            )
+          ).map((r) => r.source_id)
+        : [],
+    );
     const byThread = new Map<string, AmMessage[]>();
-    for (const m of page.items) byThread.set(m.thread_id, [...(byThread.get(m.thread_id) ?? []), m]);
-    await pool([...byThread.values()], 4, async (msgs) => {
+    for (const m of page.items) {
+      if (known.has(m.message_id)) {
+        tally.existing++;
+        continue;
+      }
+      byThread.set(m.thread_id, [...(byThread.get(m.thread_id) ?? []), m]);
+    }
+    await pool([...byThread.values()], threads, async (msgs) => {
       for (const m of msgs) {
         try {
-          const r = await importMessage(ctx, inbox, item.source_inbox_id, m);
+          const r = await importMessage(ctx, inbox, item.source_inbox_id, m, true);
           if (r.created) {
             tally.imported++;
             tally.bytes += r.bytes;
@@ -597,7 +659,7 @@ async function historyStep(ctx: Ctx): Promise<boolean> {
         JSON.stringify(failures),
       ],
     );
-    return true;
+    return;
   }
 
   // Drafts: few per inbox, done in one go.
@@ -620,7 +682,6 @@ async function historyStep(ctx: Ctx): Promise<boolean> {
     "UPDATE import_inboxes SET drafts = drafts + $3, status = 'done', updated_at = now() WHERE import_id = $1::uuid AND source_inbox_id = $2",
     [item.import_id, item.source_inbox_id, n],
   );
-  return true;
 }
 
 async function setItem(s: Services, item: ItemRow, patch: { status?: string; page_token?: string | null; error?: string }) {
@@ -683,9 +744,15 @@ const bracket = (id: string) => (id.startsWith("<") ? id : `<${id}>`);
  * attachments are preserved), else rebuilt from the message JSON. Idempotent on the source id
  * and on (inbox, Message-ID).
  */
-async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: AmMessage): Promise<{ created: boolean; bytes: number }> {
+async function importMessage(
+  ctx: Ctx,
+  inbox: InboxCtx,
+  sourceInbox: string,
+  m: AmMessage,
+  checked = false,
+): Promise<{ created: boolean; bytes: number }> {
   const { s, imp, am } = ctx;
-  if (await mapGet(s.db, imp.org_id, "message", m.message_id)) return { created: false, bytes: 0 };
+  if (!checked && (await mapGet(s.db, imp.org_id, "message", m.message_id))) return { created: false, bytes: 0 };
 
   let raw: Buffer | null = null;
   try {

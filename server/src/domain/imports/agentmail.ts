@@ -123,6 +123,8 @@ const INLINE_WAIT_LIMIT_SEC = 20;
 export function agentmail(s: Services, base: string, apiKey: string) {
   const root = base.replace(/\/+$/, "") + "/v0";
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** 429s seen so far. The importer reads it to slow down before AgentMail has to push back harder. */
+  const stats = { throttled: 0 };
 
   async function call(path: string, query: Record<string, string | number | boolean | undefined> = {}, auth = true): Promise<Response> {
     const qs = new URLSearchParams();
@@ -138,6 +140,7 @@ export function agentmail(s: Services, base: string, apiKey: string) {
         continue;
       }
       if (res.status === 429 || res.status >= 500) {
+        if (res.status === 429) stats.throttled++;
         const retryAfter = Number(res.headers.get("retry-after")) || 2 ** attempt;
         if (attempt >= MAX_TRIES || retryAfter > INLINE_WAIT_LIMIT_SEC) {
           if (res.status === 429) throw new SourceRateLimited(Math.max(retryAfter, 30));
@@ -193,6 +196,7 @@ export function agentmail(s: Services, base: string, apiKey: string) {
   const HISTORY_FLAGS = { include_spam: true, include_blocked: true, include_unauthenticated: true, include_trash: true };
 
   return {
+    stats,
     /** Cheap call that proves the key works. */
     check: () => json<any>("/inboxes", { limit: 1 }),
     pods: () => all<AmPod>("/pods", "pods"),

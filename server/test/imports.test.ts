@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ADMIN, SHARED, harness, type Harness } from "./helpers";
 import { runImports } from "../src/domain/imports";
+import { estimate } from "../src/domain/imports/index";
 
 let h: Harness;
 beforeEach(async () => {
@@ -66,10 +67,15 @@ function fakeAgentMail() {
   };
   const calls: string[] = [];
   const extraInboxes: any[] = [];
+  const limits = { throttle: 0 };
   const fetch = (async (url: string, init: any) => {
     const u = new URL(String(url));
     calls.push(`${u.pathname}${u.search}`);
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+    if (limits.throttle > 0 && u.origin !== CDN) {
+      limits.throttle--;
+      return new Response(JSON.stringify({ message: "slow down" }), { status: 429, headers: { "retry-after": "1" } });
+    }
     if (u.origin === CDN) {
       if (init?.headers?.authorization) return new Response("auth leaked to CDN", { status: 400 });
       const [, kind, a, b] = u.pathname.split("/");
@@ -132,7 +138,7 @@ function fakeAgentMail() {
     }
     return json({ message: `no route ${u.pathname}` }, 404);
   }) as unknown as typeof globalThis.fetch;
-  return { messages, calls, fetch, extraInboxes };
+  return { messages, calls, fetch, extraInboxes, limits };
 }
 
 async function drain() {
@@ -398,6 +404,48 @@ describe("AgentMail import", () => {
     await drain();
     const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
     expect(imp.report.domains[0]).toMatchObject({ domain: "acme.example", ok: true });
+  });
+
+  it("copies inboxes in parallel and rides out AgentMail rate limits", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    // More inboxes than one round takes, each with its own mail.
+    for (let n = 0; n < 6; n++) {
+      const addr = `team${n}@acme.example`;
+      am.extraInboxes.push({ inbox_id: addr, email: addr, pod_id: "am-p1" });
+      am.messages[addr] = [0, 1, 2].map((k) => ({
+        message_id: `am-x${n}-${k}`, thread_id: `am-tx${n}`, labels: ["received"], timestamp: `2025-04-0${k + 1}T00:00:00Z`,
+        from: "lead@client.test", to: [addr], subject: "Hi",
+        raw: eml({ id: `x${n}-${k}@client.test`, date: `Tue, 0${k + 1} Apr 2025 00:00:00 +0000`, from: "lead@client.test", to: addr, subject: "Hi", text: `n${k}` }),
+      }));
+    }
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    am.limits.throttle = 3;
+    await drain();
+    const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
+    expect(imp).toMatchObject({ status: "ready", eta_seconds: null });
+    expect(imp.totals).toMatchObject({ inboxes: 8, inboxes_done: 8, messages_imported: 22, messages_failed: 0 });
+    expect(imp.report.progress).toBeUndefined();
+  }, 60_000);
+
+  it("estimates time left from recent speed and finished inbox sizes", () => {
+    const now = Date.now();
+    const row: any = {
+      status: "running", phase: "history", sync_count: 0,
+      report: { progress: [{ t: now - 120_000, n: 1000 }, { t: now - 60_000, n: 1300 }, { t: now, n: 1600 }] },
+    };
+    const inboxes = [
+      { status: "done", listed: 1000 },
+      { status: "messages", listed: 600 },
+      { status: "pending", listed: 0 },
+      { status: "pending", listed: 0 },
+    ];
+    // 300 messages/min; 400 + 1000 + 1000 left.
+    expect(estimate(row, inboxes, now)).toEqual({ eta_seconds: 480, messages_per_minute: 300, messages_remaining_estimate: 2400 });
+    expect(estimate({ ...row, phase: "verify" }, inboxes, now)).toBeNull();
+    expect(estimate({ ...row, report: { progress: [{ t: now, n: 5 }] } }, inboxes, now)).toBeNull();
+    expect(estimate(row, inboxes.filter((i) => i.status !== "done"), now)).toBeNull();
   });
 
   it("is admin-guarded for console members and needs an org key", async () => {

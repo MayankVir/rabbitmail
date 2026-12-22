@@ -44,6 +44,33 @@ const Lookup = z.object({
   ids: z.array(z.string().min(1).max(998)).min(1).max(1000),
 });
 
+/**
+ * Time left for the history phase, from the speed over the last few minutes and the size of the
+ * inboxes finished so far (AgentMail doesn't say how big an inbox is until it has been read).
+ * Null when there isn't enough to go on yet.
+ */
+export function estimate(r: ImportRow, inboxes: any[], now = Date.now()) {
+  if (r.status !== "running" || r.phase !== "history" || r.sync_count > 0) return null;
+  const samples: { t: number; n: number }[] = r.report?.progress ?? [];
+  if (samples.length < 2) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const spanSec = (last.t - first.t) / 1000;
+  if (spanSec < 60 || now - last.t > 10 * 60_000) return null;
+  const perSec = (last.n - first.n) / spanSec;
+  const finished = inboxes.filter((i) => i.status === "done" || i.status === "drafts");
+  if (perSec <= 0 || !finished.length) return null;
+  const avg = finished.reduce((a, i) => a + i.listed, 0) / finished.length;
+  const remaining = inboxes
+    .filter((i) => i.status === "pending" || i.status === "messages")
+    .reduce((a, i) => a + Math.max(avg - i.listed, i.status === "messages" ? 50 : 0), 0);
+  return {
+    eta_seconds: Math.round(remaining / perSec),
+    messages_per_minute: Math.round(perSec * 60),
+    messages_remaining_estimate: Math.round(remaining),
+  };
+}
+
 function serialize(r: ImportRow, inboxes?: any[]) {
   const t = inboxes
     ? inboxes.reduce(
@@ -61,7 +88,8 @@ function serialize(r: ImportRow, inboxes?: any[]) {
         { inboxes: 0, inboxes_done: 0, messages_listed: 0, messages_imported: 0, messages_existing: 0, messages_failed: 0, drafts: 0, bytes: 0 },
       )
     : undefined;
-  const { consecutive_errors: _c, ...report } = r.report ?? {};
+  const { consecutive_errors: _c, progress: _p, ...report } = r.report ?? {};
+  const est = inboxes ? estimate(r, inboxes) : null;
   return {
     import_id: r.id,
     source: r.source,
@@ -78,6 +106,7 @@ function serialize(r: ImportRow, inboxes?: any[]) {
     error: r.error,
     next_run_at: r.next_run_at,
     ...(t ? { totals: t } : {}),
+    ...(inboxes ? { eta_seconds: est?.eta_seconds ?? null, messages_per_minute: est?.messages_per_minute ?? null } : {}),
     report,
     ...(inboxes
       ? {

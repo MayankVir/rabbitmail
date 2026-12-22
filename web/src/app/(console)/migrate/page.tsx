@@ -54,6 +54,8 @@ interface ImportJob {
   sync_count: number;
   error: string | null;
   next_run_at: string | null;
+  eta_seconds?: number | null;
+  messages_per_minute?: number | null;
   totals?: {
     inboxes: number;
     inboxes_done: number;
@@ -240,6 +242,14 @@ function NotCreated({ failed }: { failed: { inbox: string; error: string }[] }) 
       {other.length > 200 && <li className="text-xs text-muted-foreground">…and {other.length - 200} more</li>}
     </Section>
   );
+}
+
+function duration(sec: number) {
+  if (sec < 90) return "a minute";
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
 }
 
 function Stat({ label, value }: { label: string; value: React.ReactNode }) {
@@ -430,8 +440,14 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
         <div className="flex justify-between text-xs text-muted-foreground">
           <span>
             {t.inboxes_done} of {t.inboxes} inboxes copied
+            {job.status === "running" && job.messages_per_minute ? ` · ${job.messages_per_minute.toLocaleString()} messages/min` : ""}
           </span>
-          <span>{pct}%</span>
+          <span>
+            {job.status === "running" && job.eta_seconds != null ? (
+              <span title="Estimated from recent speed and the size of the inboxes copied so far">About {duration(job.eta_seconds)} left · </span>
+            ) : null}
+            {pct}%
+          </span>
         </div>
         <div className="h-2 overflow-hidden rounded-full bg-muted">
           <div className="h-full rounded-full bg-brand transition-[width] duration-700" style={{ width: `${pct}%` }} />
