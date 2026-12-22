@@ -10,6 +10,7 @@
  * import_id_map first-write-wins, so any step can be repeated safely. A catch-up sync re-runs
  * setup and history for mail newer than the last run.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import type { Services } from "../../lib/services";
 import type { Db } from "../../lib/db";
@@ -139,6 +140,44 @@ export async function runImports(s: Services, opts: { budgetMs?: number } = {}) 
   return { ran: imp.id };
 }
 
+/**
+ * The importer shares the database pool with live API traffic. However wide it copies from
+ * AgentMail, it uses at most IMPORT_DB_SLOTS connections at a time (across all imports), so the
+ * rest of the pool stays free for customers. Re-entrant: a call made while holding a slot (inside
+ * a transaction, say) doesn't take a second one.
+ */
+const IMPORT_DB_SLOTS = Number(process.env.RM_IMPORT_DB_SLOTS ?? 3);
+const slotHeld = new AsyncLocalStorage<true>();
+let slotsInUse = 0;
+const slotWaiters: (() => void)[] = [];
+
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (slotHeld.getStore()) return fn();
+  if (slotsInUse >= IMPORT_DB_SLOTS) await new Promise<void>((resolve) => slotWaiters.push(resolve));
+  else slotsInUse++;
+  try {
+    return await slotHeld.run(true, fn);
+  } finally {
+    const next = slotWaiters.shift();
+    if (next) next();
+    else slotsInUse--;
+  }
+}
+
+export function limitedDb(db: Db): Db {
+  return {
+    query: (sql, params) => withSlot(() => db.query(sql, params)),
+    one: (sql, params) => withSlot(() => db.one(sql, params)),
+    exec: (sql, params) => withSlot(() => db.exec(sql, params)),
+    tx: (fn) => withSlot(() => db.tx(fn)),
+  };
+}
+
+/** The pool had no free connection in time: transient, try again shortly. */
+export function isPoolTimeout(e: any) {
+  return /timeout exceeded when trying to connect|Connection terminated due to connection timeout/i.test(String(e?.message ?? e));
+}
+
 /** Our provider's control-plane APIs allow about one domain registration per second. */
 export function isThrottle(e: any) {
   return /throttl|toomanyrequests/i.test(String(e?.name ?? "")) || /rate exceeded|too many requests|throttl/i.test(String(e?.message ?? ""));
@@ -163,6 +202,10 @@ async function throttled<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function failOrRetry(s: Services, imp: ImportRow, e: any) {
+  if (isPoolTimeout(e)) {
+    await s.db.exec("UPDATE imports SET next_run_at = now() + interval '15 seconds' WHERE id = $1::uuid", [imp.id]);
+    return;
+  }
   if (isThrottle(e)) {
     // Not a failure: progress is kept (each finished domain is recorded), so just come back shortly.
     await s.db.exec("UPDATE imports SET next_run_at = now() + interval '20 seconds', error = $2 WHERE id = $1::uuid", [
@@ -213,7 +256,7 @@ async function step(s: Services, imp: ImportRow, deadline: number) {
   // Staged imports write into their hidden staging organization until the user applies them.
   const work = imp.staging_org_id ?? imp.org_id;
   const ctx: Ctx = {
-    s,
+    s: { ...s, db: limitedDb(s.db) },
     a: await authForOrg(s, work),
     imp: { ...imp, org_id: work },
     target: imp.org_id,
@@ -229,7 +272,7 @@ async function step(s: Services, imp: ImportRow, deadline: number) {
       const more = await historyStep(ctx);
       if (!more) phase = await setPhase(s, imp, "verify");
     } else if (phase === "verify") {
-      await verify(ctx);
+      if (!(await verify(ctx))) continue;
       await s.db.exec(
         `UPDATE imports SET phase = 'done', status = $2, finished_at = now(), error = NULL,
                 report = report - 'consecutive_errors' WHERE id = $1::uuid`,
@@ -632,7 +675,7 @@ async function inboxPage(ctx: Ctx, item: ItemRow, threads: number): Promise<void
             tally.bytes += r.bytes;
           } else tally.existing++;
         } catch (e: any) {
-          if (e instanceof SourceRateLimited || (e instanceof SourceError && (e.status === 401 || e.status === 403))) throw e;
+          if (e instanceof SourceRateLimited || (e instanceof SourceError && (e.status === 401 || e.status === 403)) || isPoolTimeout(e)) throw e;
           tally.failed++;
           failures.push({ source_id: m.message_id, error: String(e?.message ?? e).slice(0, 300) });
         }
@@ -957,22 +1000,30 @@ async function importDraft(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, draft
 /* ------------------------------------------------------------------ */
 
 /** Retry failed messages once, then compare what was listed with what landed. */
-async function verify(ctx: Ctx) {
+/** Retries each failed message once, then checks the counts. Returns false when it ran out of time (it picks up where it stopped). */
+async function verify(ctx: Ctx): Promise<boolean> {
   const { s, imp, am } = ctx;
   const items = await s.db.query<ItemRow & { listed: number; imported: number; existing: number; failed: number; drafts: number; bytes: string }>(
     "SELECT * FROM import_inboxes WHERE import_id = $1::uuid ORDER BY address",
     [imp.id],
   );
+  let outOfTime = false;
   for (const it of items) {
-    if (!it.failed || !it.inbox_id || Date.now() > ctx.deadline) continue;
+    type Failure = { source_id: string; error: string; retried?: boolean };
+    const failures: Failure[] = it.failures ?? [];
+    if (!it.failed || !it.inbox_id || !failures.some((f) => !f.retried && !f.source_id.startsWith("draft:"))) continue;
+    if (Date.now() > ctx.deadline) {
+      outOfTime = true;
+      break;
+    }
     const inbox = await s.db.one<InboxCtx>("SELECT id, address, org_id, pod_id FROM inboxes WHERE id = $1::uuid", [it.inbox_id]);
     if (!inbox) continue;
-    const still: { source_id: string; error: string }[] = [];
+    const still: Failure[] = [];
     let fixed = 0;
-    for (const f of it.failures ?? []) {
-      if (f.source_id.startsWith("draft:")) {
+    await pool(failures, 4, async (f) => {
+      if (f.retried || f.source_id.startsWith("draft:") || Date.now() > ctx.deadline) {
         still.push(f);
-        continue;
+        return;
       }
       try {
         const m = await am.message(it.source_inbox_id, f.source_id);
@@ -980,17 +1031,24 @@ async function verify(ctx: Ctx) {
         fixed++;
       } catch (e: any) {
         if (e instanceof SourceRateLimited) throw e;
-        still.push({ source_id: f.source_id, error: String(e?.message ?? e).slice(0, 300) });
+        // Transient on our side: leave it for the next pass rather than giving up on it.
+        if (isPoolTimeout(e)) still.push(f);
+        else still.push({ source_id: f.source_id, error: String(e?.message ?? e).slice(0, 300), retried: true });
       }
-    }
-    if (fixed) {
+    });
+    {
       await s.db.exec(
         `UPDATE import_inboxes SET failed = greatest(failed - $3, 0), imported = imported + $3, failures = $4::jsonb, updated_at = now()
           WHERE import_id = $1::uuid AND source_inbox_id = $2`,
         [it.import_id, it.source_inbox_id, fixed, JSON.stringify(still)],
       );
     }
+    if (Date.now() > ctx.deadline) {
+      outOfTime = true;
+      break;
+    }
   }
+  if (outOfTime) return false;
   const totals = await s.db.one<any>(
     `SELECT count(*)::int AS inboxes,
             count(*) FILTER (WHERE status = 'done' AND failed = 0 AND listed = imported + existing)::int AS inboxes_ok,
@@ -1019,4 +1077,5 @@ async function verify(ctx: Ctx) {
       checked_at: s.now().toISOString(),
     },
   });
+  return true;
 }

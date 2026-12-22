@@ -429,6 +429,26 @@ describe("AgentMail import", () => {
     expect(imp.report.progress).toBeUndefined();
   }, 60_000);
 
+  it("retries failed messages in verify and clears them", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const realPut = h.s.blob.put.bind(h.s.blob);
+    let failures = 2;
+    h.s.blob.put = (async (...args: any[]) => {
+      if (failures-- > 0) throw new Error("timeout exceeded when trying to fetch");
+      return (realPut as any)(...args);
+    }) as any;
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    await drain();
+    h.s.blob.put = realPut;
+    const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
+    expect(imp.status).toBe("ready");
+    expect(imp.totals).toMatchObject({ messages_imported: 4, messages_failed: 0 });
+    expect(imp.inboxes.flatMap((i: any) => i.failures)).toEqual([]);
+    expect(imp.report.verification.ok).toBe(true);
+  });
+
   it("estimates time left from recent speed and finished inbox sizes", () => {
     const now = Date.now();
     const row: any = {
