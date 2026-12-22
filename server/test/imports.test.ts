@@ -283,6 +283,24 @@ describe("AgentMail import", () => {
     expect(imp.report.verification).toMatchObject({ ok: false, domains_failed: 1, inboxes_failed: 1 });
   });
 
+  it("rides out throttled domain registration without failing", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const real = h.mailer.createDomainIdentity.bind(h.mailer);
+    let throttles = 2;
+    h.mailer.createDomainIdentity = async (input: any) => {
+      if (throttles-- > 0) throw Object.assign(new Error("Rate exceeded"), { name: "TooManyRequestsException" });
+      return real(input);
+    };
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    await drain();
+    const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
+    expect(imp).toMatchObject({ status: "completed", error: null });
+    expect(imp.report.domains[0]).toMatchObject({ domain: "acme.example", ok: true });
+    expect(imp.totals.messages_imported).toBe(4);
+  }, 30_000);
+
   it("pauses on a revoked key and resumes with a new one", async () => {
     const am = fakeAgentMail();
     h.s.fetch = am.fetch;

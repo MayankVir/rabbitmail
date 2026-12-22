@@ -129,7 +129,38 @@ export async function runImports(s: Services, opts: { budgetMs?: number } = {}) 
   return { ran: imp.id };
 }
 
+/** Our provider's control-plane APIs allow about one domain registration per second. */
+export function isThrottle(e: any) {
+  return /throttl|toomanyrequests/i.test(String(e?.name ?? "")) || /rate exceeded|too many requests|throttl/i.test(String(e?.message ?? ""));
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let lastDomainCreate = 0;
+
+/** Space domain registrations out and retry when throttled anyway. */
+async function throttled<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const wait = lastDomainCreate + 1200 - Date.now();
+    if (wait > 0) await pause(wait);
+    lastDomainCreate = Date.now();
+    try {
+      return await fn();
+    } catch (e) {
+      if (!isThrottle(e) || attempt >= 6) throw e;
+      await pause(1500 * attempt);
+    }
+  }
+}
+
 async function failOrRetry(s: Services, imp: ImportRow, e: any) {
+  if (isThrottle(e)) {
+    // Not a failure: progress is kept (each finished domain is recorded), so just come back shortly.
+    await s.db.exec("UPDATE imports SET next_run_at = now() + interval '20 seconds', error = $2 WHERE id = $1::uuid", [
+      imp.id,
+      "Setting up domains takes a moment: registrations are paced. Continuing automatically.",
+    ]);
+    return;
+  }
   if (e instanceof SourceRateLimited) {
     await s.db.exec("UPDATE imports SET next_run_at = now() + make_interval(secs => $2::int), error = $3 WHERE id = $1::uuid", [
       imp.id,
@@ -245,13 +276,15 @@ async function setup(ctx: Ctx) {
       try {
         target =
           mine?.id ??
-          (await createDomain(s, a, {
-            domain: name,
-            inbox_count: 0,
-            pod_id: (await podFor(d.pod_id)) ?? undefined,
-            feedback_enabled: d.feedback_enabled ?? true,
-            inbound_enabled: d.inbound_enabled ?? true,
-          })).domain_id;
+          (await throttled(async () =>
+            createDomain(s, a, {
+              domain: name,
+              inbox_count: 0,
+              pod_id: (await podFor(d.pod_id)) ?? undefined,
+              feedback_enabled: d.feedback_enabled ?? true,
+              inbound_enabled: d.inbound_enabled ?? true,
+            }),
+          )).domain_id;
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
         domainReport.push({ domain: name, ok: false, error: e.message });
