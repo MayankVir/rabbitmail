@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Landing } from "@/components/landing/landing";
-import { HeroGlobe } from "@/components/landing/hero-globe";
+import { HeroEnvelope } from "@/components/landing/hero-envelope";
 
 export const metadata: Metadata = {
   title: "RabbitMail: inboxes for AI agents",
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <Landing hero={<HeroGlobe />} />;
+  return <Landing hero={<HeroEnvelope />} />;
 }
