@@ -352,7 +352,8 @@ describe("AgentMail import", () => {
     expect(d.body.status).toBe("discarding");
     await drain();
     const imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
-    expect(imp).toMatchObject({ status: "discarded", key_stored: false });
+    expect(imp).toMatchObject({ status: "discarded", key_stored: false, report: {}, inboxes: [] });
+    expect((await h.call("GET", "/v0/imports", { key })).body.count).toBe(0);
     expect(h.mailer.identities.has("acme.example")).toBe(false);
     const inboxes = (await h.call("GET", "/v0/inboxes", { key })).body.inboxes.map((i: any) => i.inbox_id);
     expect(inboxes).toEqual([`keep@${SHARED}`]);

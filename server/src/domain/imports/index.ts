@@ -207,7 +207,7 @@ export async function startImport(s: Services, a: Auth, body: unknown) {
 
 export async function listImports(s: Services, a: Auth) {
   requireOrgKey(a);
-  const rows = await s.db.query<ImportRow>("SELECT * FROM imports WHERE org_id = $1::uuid ORDER BY created_at DESC LIMIT 50", [a.orgId]);
+  const rows = await s.db.query<ImportRow>("SELECT * FROM imports WHERE org_id = $1::uuid AND status <> 'discarded' ORDER BY created_at DESC LIMIT 50", [a.orgId]);
   return { count: rows.length, imports: rows.map((r) => serialize(r)) };
 }
 

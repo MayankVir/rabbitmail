@@ -20,8 +20,10 @@ export async function discardStep(s: Services, imp: ImportRow, deadline: number)
     const more = imp.staging_org_id ? await purgeStaging(s, imp.staging_org_id) : await purgeDirect(s, imp);
     if (!more) {
       await s.db.exec("DELETE FROM import_id_map WHERE import_id = $1::uuid", [imp.id]);
+      // Nothing of the import is kept: its report and per-inbox counts describe data that no longer exists.
+      await s.db.exec("DELETE FROM import_inboxes WHERE import_id = $1::uuid", [imp.id]);
       await s.db.exec(
-        `UPDATE imports SET status = 'discarded', staging_org_id = NULL, secret_enc = NULL, error = NULL,
+        `UPDATE imports SET status = 'discarded', report = '{}'::jsonb, staging_org_id = NULL, secret_enc = NULL, error = NULL,
                 finished_at = now(), updated_at = now() WHERE id = $1::uuid`,
         [imp.id],
       );

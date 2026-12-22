@@ -307,6 +307,13 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
       setBusy(null);
     }
   };
+  if (job.status === "discarded") {
+    return (
+      <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
+        Import discarded. Everything it copied was removed, and you can start a new import above.
+      </p>
+    );
+  }
   const pct = t.inboxes ? Math.round((100 * t.inboxes_done) / t.inboxes) : job.phase === "setup" ? 0 : 100;
   const r = job.report;
   const pendingDomains = (r.domains ?? []).filter((d) => d.ok && d.status !== "verified");
@@ -415,9 +422,6 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
         <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
           <Loader2Icon className="size-4 animate-spin" /> Removing everything this import copied…
         </div>
-      )}
-      {job.status === "discarded" && (
-        <p className="text-sm text-muted-foreground">Discarded. Everything this import copied was removed. You can start a new import above.</p>
       )}
 
       <Phases job={job} />
