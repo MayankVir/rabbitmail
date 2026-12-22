@@ -27,6 +27,7 @@ import { sendDueDrafts } from "../domain/drafts";
 import { snapshotUsage } from "../domain/metrics";
 import { loadPlanLimits } from "../domain/limits";
 import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
+import { runImports } from "../domain/imports";
 
 loadEnvFile(join(process.cwd(), ".env"));
 
@@ -166,6 +167,21 @@ async function main() {
     }
   }, 60_000);
   setInterval(() => snapshotUsage(s).catch(() => undefined), 10 * 60_000);
+  // Imports run in their own loop: a step can take most of a minute and must not hold up the rest.
+  let importing = false;
+  setInterval(async () => {
+    if (importing) return;
+    importing = true;
+    try {
+      while ((await runImports(s, { budgetMs: 45_000 })).ran) {
+        /* keep going while there is work */
+      }
+    } catch (e) {
+      console.error("imports", e);
+    } finally {
+      importing = false;
+    }
+  }, 15_000);
 
   const router = buildRouter();
   createServer(async (req, res) => {

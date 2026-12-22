@@ -13,6 +13,7 @@ import { checkPendingDomains } from "../domain/domains";
 import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
 import { snapshotUsage } from "../domain/metrics";
 import { purgeIdempotencyKeys } from "../domain/idempotency";
+import { runImports } from "../domain/imports";
 import { migrate } from "../lib/db";
 import { wsConnect, wsDisconnect, wsMessage } from "../domain/websocket";
 
@@ -91,6 +92,7 @@ export async function cron(event: { task?: string }) {
     await run("domains", () => checkPendingDomains(s));
     await run("reputation", () => evaluateActiveOrgs(s));
     await run("domainReputation", () => evaluateActiveDomains(s));
+    await run("imports", () => runImports(s, { budgetMs: 30_000 }));
   }
   s.log("info", "cron", { task: event?.task ?? "minute", ...out });
   return out;

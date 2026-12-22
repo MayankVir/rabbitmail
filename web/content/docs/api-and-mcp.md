@@ -239,6 +239,10 @@ The response is `{count, updated, failed, results: [{index, type, ok, ...ids | e
 
 `GET /v0/threads` and `GET /v0/messages` accept `pod_id`, `campaign_id`, `lead_email`, and `metadata.<key>=<value>` for an exact match on a top-level key, for example `/v0/threads?metadata.source_id=jenna-site`.
 
+## Migrating from AgentMail
+
+`/v0/imports` copies a whole AgentMail account, with every conversation, into your organization. See [Migrate from AgentMail](/docs/migrate-from-agentmail).
+
 ## Console users and organizations
 
 API keys (`rm_…`) are for agents and code. People sign in to the console with a username and password,
@@ -401,6 +405,12 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `list_pods` | `GET /v0/pods` |
 | `get_pod` | `GET /v0/pods/{pod_id}` |
 | `regroup_pods` | `POST /v0/pods/regroup` |
+| `start_agentmail_import` | `POST /v0/imports` |
+| `list_imports` | `GET /v0/imports` |
+| `get_import` | `GET /v0/imports/{id}` |
+| `sync_import` | `POST /v0/imports/{id}/sync` |
+| `finish_import` | `POST /v0/imports/{id}/finish` |
+| `lookup_imported_ids` | `POST /v0/imports/lookup` |
 | `update_pod` | `PATCH /v0/pods/{pod_id}` |
 | `auto_assign_pods` | `POST /v0/pods/auto-assign` |
 | `update_domain_metadata` | `PATCH /v0/domains/{domain_id}` |

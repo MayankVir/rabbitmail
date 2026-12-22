@@ -6,6 +6,7 @@ import { listLimits, updateLimits } from "../domain/limits";
 import { getOrganization, createOrganization, suspendOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
 import { requireOrgKey } from "../domain/auth";
 import { createApiKey, deleteApiKey, listApiKeys, rotateApiKey } from "../domain/apiKeys";
+import { cancelImport, finishImport, getImport, listImports, lookupIds, pauseImport, resumeImport, startImport, syncImport } from "../domain/imports";
 import { autoAssign, createPod, deletePod, getPod, listPods, regroupThreads, resolvePod, updatePod } from "../domain/pods";
 import { metadataFiltersFromQuery } from "../domain/metadata";
 import { syncMetadata } from "../domain/metadataSync";
@@ -77,6 +78,12 @@ const MANAGER_ONLY: [string, string][] = [
   ["POST", "/v0/pods/resolve"],
   ["POST", "/v0/pods/auto-assign"],
   ["POST", "/v0/pods/regroup"],
+  ["POST", "/v0/imports"],
+  ["POST", "/v0/imports/:id/pause"],
+  ["POST", "/v0/imports/:id/resume"],
+  ["POST", "/v0/imports/:id/sync"],
+  ["POST", "/v0/imports/:id/finish"],
+  ["POST", "/v0/imports/:id/cancel"],
   ["PATCH", "/v0/pods/:pod"],
   ["DELETE", "/v0/pods/:pod"],
   ["POST", "/v0/pods/:pod/domains"],
@@ -256,6 +263,17 @@ export function buildRouter(): Router {
   r.post("/v0/pods/resolve", (c) => resolvePod(c.s, c.auth, c.json));
   r.post("/v0/pods/auto-assign", (c) => autoAssign(c.s, c.auth));
   r.post("/v0/pods/regroup", (c) => regroupThreads(c.s, c.auth));
+
+  /* ---------------- imports (AgentMail) ---------------- */
+  r.post("/v0/imports", (c) => startImport(c.s, c.auth, c.json));
+  r.get("/v0/imports", (c) => listImports(c.s, c.auth));
+  r.post("/v0/imports/lookup", (c) => lookupIds(c.s, c.auth, c.json));
+  r.get("/v0/imports/:id", (c) => getImport(c.s, c.auth, c.params.id));
+  r.post("/v0/imports/:id/pause", (c) => pauseImport(c.s, c.auth, c.params.id));
+  r.post("/v0/imports/:id/resume", (c) => resumeImport(c.s, c.auth, c.params.id, c.json));
+  r.post("/v0/imports/:id/sync", (c) => syncImport(c.s, c.auth, c.params.id, c.json));
+  r.post("/v0/imports/:id/finish", (c) => finishImport(c.s, c.auth, c.params.id));
+  r.post("/v0/imports/:id/cancel", (c) => cancelImport(c.s, c.auth, c.params.id));
   r.get("/v0/pods/:pod", (c) => getPod(c.s, c.auth, c.params.pod));
   r.patch("/v0/pods/:pod", (c) => updatePod(c.s, c.auth, c.params.pod, c.json));
   r.delete("/v0/pods/:pod", (c) => deletePod(c.s, c.auth, c.params.pod));

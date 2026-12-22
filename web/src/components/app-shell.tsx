@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { Logo } from "@/components/logo";
 import {
   ActivityIcon,
+  ArrowRightLeftIcon,
   BarChart3Icon,
   BoxesIcon,
   Building2Icon,
@@ -53,6 +54,7 @@ const NAV: { href: string; label: string; icon: typeof MailOpenIcon; access: Acc
   { href: "/webhooks", label: "Webhooks", icon: WebhookIcon, access: "manager" },
   { href: "/lists", label: "Lists & suppressions", icon: ShieldBanIcon, access: "all" },
   { href: "/pods", label: "Pods", icon: BoxesIcon, access: "all" },
+  { href: "/migrate", label: "Migrate", icon: ArrowRightLeftIcon, access: "manager" },
   { href: "/settings", label: "Organization", icon: UsersIcon, access: "all" },
   { href: "/admin", label: "All organizations", icon: CrownIcon, access: "superadmin" },
   { href: "/configuration", label: "Plan limits", icon: SettingsIcon, access: "superadmin" },

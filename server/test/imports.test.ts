@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ADMIN, SHARED, harness, type Harness } from "./helpers";
+import { runImports } from "../src/domain/imports";
+
+let h: Harness;
+beforeEach(async () => {
+  h = await harness();
+});
+afterEach(async () => {
+  await h.close();
+});
+
+const KEY = "am_test_key_123456";
+const BASE = "https://api.agentmail.to/v0";
+const CDN = "https://cdn.agentmail.test";
+
+function eml(o: { id: string; date: string; from: string; to: string; subject: string; text: string; inReplyTo?: string }) {
+  return Buffer.from(
+    [
+      `Message-ID: <${o.id}>`,
+      `Date: ${o.date}`,
+      `From: ${o.from}`,
+      `To: ${o.to}`,
+      `Subject: ${o.subject}`,
+      ...(o.inReplyTo ? [`In-Reply-To: <${o.inReplyTo}>`, `References: <${o.inReplyTo}>`] : []),
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      o.text,
+      "",
+    ].join("\r\n"),
+  );
+}
+
+/** A tiny AgentMail: two inboxes, threads, a reply whose raw source is missing (JSON fallback), spam, a bounce, a draft. */
+function fakeAgentMail() {
+  const messages: Record<string, any[]> = {
+    "support@acme.example": [
+      {
+        message_id: "am-m1", thread_id: "am-t1", labels: ["sent", "delivered"], timestamp: "2025-03-01T10:00:00Z",
+        from: "Support <support@acme.example>", to: ["lead@client.test"], subject: "Your order",
+        raw: eml({ id: "m1@acme.example", date: "Sat, 01 Mar 2025 10:00:00 +0000", from: "Support <support@acme.example>", to: "lead@client.test", subject: "Your order", text: "It shipped." }),
+      },
+      {
+        message_id: "am-m2", thread_id: "am-t1", labels: ["received", "unread"], timestamp: "2025-03-02T09:00:00Z",
+        from: "Lee <lead@client.test>", to: ["support@acme.example"], subject: "Re: Your order",
+        // No raw source: imported from the message JSON plus the attachment endpoint.
+        full: {
+          text: "Thanks! Invoice attached.", html: "<p>Thanks! Invoice attached.</p>", in_reply_to: "m1@acme.example", references: ["m1@acme.example"],
+          headers: { "Message-ID": "<m2@client.test>" }, attachments: [{ attachment_id: "a1", filename: "invoice.pdf", content_type: "application/pdf", size: 5 }],
+        },
+      },
+      {
+        message_id: "am-m3", thread_id: "am-t2", labels: ["sent", "bounced"], timestamp: "2025-03-03T08:00:00Z",
+        from: "support@acme.example", to: ["gone@nowhere.test"], subject: "Hello",
+        raw: eml({ id: "m3@acme.example", date: "Mon, 03 Mar 2025 08:00:00 +0000", from: "support@acme.example", to: "gone@nowhere.test", subject: "Hello", text: "Hi" }),
+      },
+    ],
+    "bot@agentmail.to": [
+      {
+        message_id: "am-m4", thread_id: "am-t3", labels: ["received", "spam"], timestamp: "2025-03-04T08:00:00Z",
+        from: "spammer@spam.test", to: ["bot@agentmail.to"], subject: "WIN",
+        raw: eml({ id: "m4@spam.test", date: "Tue, 04 Mar 2025 08:00:00 +0000", from: "spammer@spam.test", to: "bot@agentmail.to", subject: "WIN", text: "prize" }),
+      },
+    ],
+  };
+  const calls: string[] = [];
+  const fetch = (async (url: string, init: any) => {
+    const u = new URL(String(url));
+    calls.push(`${u.pathname}${u.search}`);
+    const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+    if (u.origin === CDN) {
+      if (init?.headers?.authorization) return new Response("auth leaked to CDN", { status: 400 });
+      const [, kind, a, b] = u.pathname.split("/");
+      if (kind === "raw") return new Response(Object.values(messages).flat().find((m) => m.message_id === a).raw);
+      if (kind === "att") return new Response(Buffer.from(`${a}:${b}`));
+      return new Response("", { status: 404 });
+    }
+    if (init?.headers?.authorization !== `Bearer ${KEY}`) return json({ message: "Unauthorized" }, 401);
+    const p = u.pathname.replace("/v0", "").split("/").map(decodeURIComponent);
+    const pageOf = (key: string, all: any[], size = 100) => {
+      const start = Number(u.searchParams.get("page_token") ?? 0);
+      const items = all.slice(start, start + size);
+      return json({ count: items.length, [key]: items, next_page_token: start + size < all.length ? String(start + size) : undefined });
+    };
+    const strip = (m: any) => {
+      const { raw: _r, full: _f, ...rest } = m;
+      return { inbox_id: "x", ...rest };
+    };
+    if (p[1] === "pods") return pageOf("pods", [{ pod_id: "am-p1", name: "Acme", client_id: "acme" }]);
+    if (p[1] === "domains") return pageOf("domains", [{ domain_id: "am-d1", domain: "acme.example", pod_id: "am-p1", feedback_enabled: true }]);
+    if (p[1] === "api-keys") return pageOf("api_keys", [{ name: "production", prefix: "am_live" }]);
+    if (p[1] === "webhooks") {
+      return pageOf("webhooks", [
+        { webhook_id: "am-w1", url: "https://hooks.client.test/am", enabled: true, event_types: ["message.received", "calendar.event.created"], inbox_ids: ["support@acme.example"] },
+      ]);
+    }
+    if (p[1] === "lists") {
+      if (p[2] === "receive" && p[3] === "block") return pageOf("entries", [{ entry: "spam.test", direction: "receive", list_type: "block", reason: "spam" }]);
+      if (p[2] === "reply" && p[3] === "allow") return pageOf("entries", [{ entry: "vip.test", direction: "reply", list_type: "allow" }]);
+      return pageOf("entries", []);
+    }
+    if (p[1] === "inboxes" && p.length === 2) {
+      return pageOf("inboxes", [
+        { inbox_id: "support@acme.example", email: "support@acme.example", pod_id: "am-p1", display_name: "Acme Support <support@acme.example>", metadata: { team: "cx" } },
+        { inbox_id: "bot@agentmail.to", email: "bot@agentmail.to", pod_id: "am-p1" },
+      ]);
+    }
+    if (p[1] === "inboxes") {
+      const list = messages[p[2]] ?? [];
+      if (p[3] === "messages" && p.length === 4) {
+        const after = u.searchParams.get("after");
+        expect(u.searchParams.get("include_spam")).toBe("true");
+        expect(u.searchParams.get("include_trash")).toBe("true");
+        return pageOf("messages", list.filter((m) => !after || m.timestamp > after).map(strip), 2);
+      }
+      const m = list.find((x) => x.message_id === p[4]);
+      if (p[3] === "messages" && p[5] === "raw") return m?.raw ? json({ message_id: m.message_id, size: m.raw.length, download_url: `${CDN}/raw/${m.message_id}` }) : json({ message: "Not found" }, 404);
+      if (p[3] === "messages" && p[5] === "attachments") return json({ download_url: `${CDN}/att/${p[4]}/${p[6]}` });
+      if (p[3] === "messages" && p.length === 5) return m ? json({ ...strip(m), ...(m.full ?? {}) }) : json({ message: "Not found" }, 404);
+      if (p[3] === "drafts" && p.length === 4) {
+        return pageOf("drafts", p[2] === "support@acme.example" ? [{ draft_id: "am-dr1", labels: [] }] : []);
+      }
+      if (p[3] === "drafts" && p.length === 5) {
+        return json({
+          draft_id: "am-dr1", to: ["lead@client.test"], subject: "Re: Your order", text: "Follow-up", in_reply_to: "am-m2",
+          send_status: "scheduled", send_at: "2030-01-01T09:00:00Z", labels: [],
+        });
+      }
+    }
+    return json({ message: `no route ${u.pathname}` }, 404);
+  }) as unknown as typeof globalThis.fetch;
+  return { messages, calls, fetch };
+}
+
+async function drain() {
+  for (let i = 0; i < 50; i++) {
+    const r = await runImports(h.s, { budgetMs: 10_000 });
+    if (!r.ran) return;
+  }
+  throw new Error("import did not finish");
+}
+
+describe("AgentMail import", () => {
+  it("copies the whole account with history, keeps threads and Message-IDs, and catches up", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const { key } = await h.newOrg("Acme", "enterprise");
+
+    const bad = await h.call("POST", "/v0/imports", { key, body: { api_key: "wrong_key_123" } });
+    expect(bad.status).toBe(400);
+
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    expect(start.status).toBe(201);
+    expect(start.body).toMatchObject({ status: "running", phase: "setup", key_hint: "3456", key_stored: true });
+    expect(JSON.stringify(start.body)).not.toContain(KEY);
+    expect((await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } })).status).toBe(409);
+
+    await drain();
+    const id = start.body.import_id;
+    const imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
+    expect(imp).toMatchObject({ status: "completed", phase: "done", error: null });
+    expect(imp.totals).toMatchObject({ inboxes: 2, inboxes_done: 2, messages_listed: 4, messages_imported: 4, messages_failed: 0, drafts: 1 });
+    expect(imp.report.verification).toMatchObject({ ok: true, listed: 4, imported: 4, failed: 0 });
+    expect(imp.report.inboxes.readdressed).toEqual([{ from: "bot@agentmail.to", to: `bot@${SHARED}` }]);
+    expect(imp.report.domains[0]).toMatchObject({ domain: "acme.example", ok: true, status: "pending" });
+    expect(imp.report.api_keys_to_recreate).toEqual([{ name: "production", prefix: "am_live" }]);
+    expect(imp.report.notes.join(" ")).toContain("reply");
+    expect(imp.report.webhooks[0]).toMatchObject({ ok: true, enabled: false, was_enabled: true, dropped_event_types: ["calendar.event.created"] });
+
+    // Inboxes: same address on the customer's domain, in the pod; display name and metadata kept.
+    const support = (await h.call("GET", "/v0/inboxes/support@acme.example", { key })).body;
+    expect(support).toMatchObject({ display_name: "Acme Support", metadata: { team: "cx", agentmail_inbox_id: "support@acme.example" } });
+    const pod = (await h.call("GET", "/v0/pods", { key })).body.pods.find((p: any) => p.source_id === "acme");
+    expect(support.pod_id).toBe(pod.pod_id);
+
+    // Threads as AgentMail grouped them, oldest first, with original dates and Message-IDs.
+    const threads = (await h.call("GET", "/v0/inboxes/support@acme.example/threads", { key })).body.threads;
+    expect(threads).toHaveLength(2);
+    const t1 = threads.find((t: any) => t.metadata.agentmail_thread_id === "am-t1");
+    const full = (await h.call("GET", `/v0/threads/${t1.thread_id}`, { key })).body;
+    expect(full.messages.map((m: any) => [m.direction, m.rfc_message_id ?? m.message_id])).toHaveLength(2);
+    const [m1, m2] = full.messages;
+    expect(m1).toMatchObject({ labels: expect.arrayContaining(["sent", "delivered"]), metadata: { agentmail_message_id: "am-m1" } });
+    expect(new Date(m1.timestamp ?? m1.created_at).toISOString()).toBe("2025-03-01T10:00:00.000Z");
+    expect(m2).toMatchObject({ labels: expect.arrayContaining(["received", "unread"]), text: "Thanks! Invoice attached." });
+    expect(m2.attachments).toHaveLength(1);
+    expect(m2.attachments[0]).toMatchObject({ filename: "invoice.pdf" });
+
+    // Spam kept (hidden by default like any spam), on the readdressed inbox.
+    const bot = (await h.call("GET", `/v0/inboxes/bot@${SHARED}/messages?include_spam=true`, { key })).body;
+    expect(bot.count).toBe(1);
+
+    // Bounce became a suppression; allow/block list copied; webhook disabled with supported events only.
+    expect((await h.call("GET", "/v0/suppressions", { key })).body.suppressions.map((x: any) => x.address)).toContain("gone@nowhere.test");
+    expect((await h.call("GET", "/v0/lists", { key })).body.entries).toEqual([expect.objectContaining({ entry: "spam.test", direction: "receive", type: "block" })]);
+    const hook = (await h.call("GET", "/v0/webhooks", { key })).body.webhooks[0];
+    expect(hook).toMatchObject({ url: "https://hooks.client.test/am", enabled: false, event_types: ["message.received"] });
+
+    // Draft: replying to the imported message, still scheduled.
+    const drafts = (await h.call("GET", "/v0/inboxes/support@acme.example/drafts", { key })).body.drafts;
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({ subject: "Re: Your order", send_status: "scheduled" });
+
+    // Old ids translate.
+    const look = await h.call("POST", "/v0/imports/lookup", { key, body: { kind: "inbox", ids: ["bot@agentmail.to", "nope"] } });
+    expect(look.body.results).toEqual([{ source_id: "bot@agentmail.to", id: `bot@${SHARED}` }, { source_id: "nope", id: null }]);
+
+    // A reply to mail sent through AgentMail lands in the imported thread.
+    await h.inbound(await h.composeInbound({ from: "lead@client.test", to: ["support@acme.example"], subject: "Re: Your order", text: "One more thing", inReplyTo: "<m1@acme.example>" }), ["support@acme.example"]);
+    expect((await h.call("GET", `/v0/threads/${t1.thread_id}`, { key })).body.messages).toHaveLength(3);
+
+    // Imported mail fires no webhooks and counts in history metrics.
+    expect(h.webhookCalls).toHaveLength(0);
+
+    // Catch-up after cutover: only new mail, nothing duplicated.
+    am.messages["support@acme.example"].push({
+      message_id: "am-m5", thread_id: "am-t2", labels: ["received"], timestamp: new Date(Date.now() + 1000).toISOString(),
+      from: "gone@nowhere.test", to: ["support@acme.example"], subject: "Re: Hello",
+      raw: eml({ id: "m5@nowhere.test", date: "Wed, 05 Mar 2025 08:00:00 +0000", from: "gone@nowhere.test", to: "support@acme.example", subject: "Re: Hello", text: "back", inReplyTo: "m3@acme.example" }),
+    });
+    const sync = await h.call("POST", `/v0/imports/${id}/sync`, { key });
+    expect(sync.body).toMatchObject({ status: "running", sync_count: 1 });
+    await drain();
+    const after = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
+    expect(after).toMatchObject({ status: "completed" });
+    expect(after.totals.messages_imported).toBe(5);
+    expect(after.totals.messages_failed).toBe(0);
+    expect((await h.call("GET", "/v0/inboxes/support@acme.example/messages", { key })).body.count).toBe(5);
+    expect((await h.call("GET", "/v0/inboxes/support@acme.example/drafts", { key })).body.drafts).toHaveLength(1);
+
+    // Finish forgets the key.
+    const done = await h.call("POST", `/v0/imports/${id}/finish`, { key });
+    expect(done.body.key_stored).toBe(false);
+    expect((await h.call("POST", `/v0/imports/${id}/sync`, { key })).status).toBe(400);
+  });
+
+  it("pauses on a revoked key and resumes with a new one", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY, options: { inboxes: ["bot@agentmail.to"] } } });
+    const id = start.body.import_id;
+    // Revoke at AgentMail.
+    h.s.fetch = (async (url: string, init: any) => am.fetch(url, { ...init, headers: { ...(init?.headers ?? {}), authorization: "Bearer revoked" } })) as any;
+    await runImports(h.s, { budgetMs: 5000 });
+    let imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
+    expect(imp.status).toBe("paused");
+    expect(imp.error).toContain("rejected");
+    h.s.fetch = am.fetch;
+    expect((await h.call("POST", `/v0/imports/${id}/resume`, { key, body: { api_key: KEY } })).status).toBe(200);
+    await drain();
+    imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
+    expect(imp).toMatchObject({ status: "completed" });
+    expect(imp.totals).toMatchObject({ inboxes: 1, messages_imported: 1 });
+  });
+
+  it("is admin-guarded for console members and needs an org key", async () => {
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const pod = await h.call("POST", "/v0/pods", { key, body: { name: "p" } });
+    const podKey = (await h.call("POST", "/v0/api-keys", { key, body: { name: "p", pod_id: pod.body.pod_id } })).body.api_key;
+    expect((await h.call("GET", "/v0/imports", { key: podKey })).status).toBe(403);
+    expect((await h.call("GET", "/v0/imports", { key })).body).toEqual({ count: 0, imports: [] });
+    void ADMIN;
+  });
+});

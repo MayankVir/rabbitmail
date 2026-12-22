@@ -83,6 +83,13 @@ const STATUS_STYLES: Record<string, string> = {
   disabled: "border-destructive/30 bg-destructive/10 text-destructive",
   spam: "border-destructive/30 bg-destructive/10 text-destructive",
   unauthenticated: "border-warning/30 bg-warning/10 text-warning",
+  running: "border-info/30 bg-info/10 text-info",
+  copying: "border-info/30 bg-info/10 text-info",
+  drafts: "border-info/30 bg-info/10 text-info",
+  paused: "border-warning/30 bg-warning/10 text-warning",
+  completed: "border-success/30 bg-success/10 text-success",
+  done: "border-success/30 bg-success/10 text-success",
+  cancelled: "text-muted-foreground",
 };
 
 export function StatusBadge({ status, className }: { status: string; className?: string }) {

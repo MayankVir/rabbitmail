@@ -6,6 +6,7 @@ import { Marked, type Tokens } from "marked";
 export const DOC_PAGES = [
   { slug: "", file: "api-and-mcp.md", href: "/docs", title: "API and MCP" },
   { slug: "agents", file: "metadata-for-agents.md", href: "/docs/agents", title: "Guide for agents" },
+  { slug: "migrate-from-agentmail", file: "migrate-from-agentmail.md", href: "/docs/migrate-from-agentmail", title: "Migrate from AgentMail" },
 ] as const;
 
 export interface DocHeading {

@@ -353,6 +353,62 @@ export const TOOLS: ToolDef[] = [
     method: "POST",
     path: "/v0/pods/regroup",
   },
+  /* ---- importing from AgentMail ---- */
+  {
+    name: "start_agentmail_import",
+    description:
+      "Copy a whole AgentMail account into this organization: pods, domains, inboxes, allow/block lists, webhooks (created disabled, new secrets), " +
+      "every message with attachments (sent, received, spam, trash), threads, drafts, bounce suppressions and metrics history. Nothing is sent. " +
+      "Runs in the background; follow it with get_import. One import at a time per organization.",
+    method: "POST",
+    path: "/v0/imports",
+    properties: {
+      api_key: str("An AgentMail organization API key. Stored encrypted, removed by finish_import."),
+      region: { type: "string", enum: ["us", "eu"], description: "AgentMail region: us (api.agentmail.to, default) or eu" },
+      options: {
+        type: "object",
+        description: "inboxes: only these AgentMail inbox addresses; drafts / webhooks / lists: false to skip",
+        properties: { inboxes: strList("AgentMail inbox addresses"), drafts: bool("Copy drafts"), webhooks: bool("Copy webhooks"), lists: bool("Copy allow/block lists") },
+      },
+    },
+    required: ["api_key"],
+  },
+  { name: "list_imports", description: "List imports with status and phase.", method: "GET", path: "/v0/imports" },
+  {
+    name: "get_import",
+    description: "One import: phase, totals, per-inbox counts (listed / imported / already here / failed), report (domains to verify, readdressed inboxes, webhooks, API keys to recreate) and verification.",
+    method: "GET",
+    path: "/v0/imports/{import_id}",
+    properties: { import_id: str("Import id") },
+    required: ["import_id"],
+  },
+  {
+    name: "sync_import",
+    description: "Catch-up run on a completed import: copies new inboxes and mail that arrived at AgentMail since. Run it after moving MX records to RabbitMail.",
+    method: "POST",
+    path: "/v0/imports/{import_id}/sync",
+    properties: { import_id: str("Import id") },
+    required: ["import_id"],
+  },
+  {
+    name: "finish_import",
+    description: "Done with AgentMail: deletes the stored AgentMail key. Imported data stays.",
+    method: "POST",
+    path: "/v0/imports/{import_id}/finish",
+    properties: { import_id: str("Import id") },
+    required: ["import_id"],
+  },
+  {
+    name: "lookup_imported_ids",
+    description: "Translate AgentMail ids into RabbitMail ids (up to 1000 at a time). Inboxes come back as addresses.",
+    method: "POST",
+    path: "/v0/imports/lookup",
+    properties: {
+      kind: { type: "string", enum: ["pod", "domain", "inbox", "thread", "message", "draft", "webhook"], description: "What the ids are" },
+      ids: strList("AgentMail ids"),
+    },
+    required: ["kind", "ids"],
+  },
   {
     name: "update_domain_metadata",
     description:
