@@ -359,7 +359,8 @@ export const TOOLS: ToolDef[] = [
     description:
       "Copy a whole AgentMail account into this organization: pods, domains, inboxes, allow/block lists, webhooks (created disabled, new secrets), " +
       "every message with attachments (sent, received, spam, trash), threads, drafts, bounce suppressions and metrics history. Nothing is sent. " +
-      "Runs in the background; follow it with get_import. One import at a time per organization.",
+      "Runs in the background into a hidden staging area; follow it with get_import. When it is ready, apply_import moves it in, " +
+      "discard_import rolls it back. One import at a time per organization.",
     method: "POST",
     path: "/v0/imports",
     properties: {
@@ -387,6 +388,22 @@ export const TOOLS: ToolDef[] = [
     description: "Catch-up run on a completed import: copies new inboxes and mail that arrived at AgentMail since. Run it after moving MX records to RabbitMail.",
     method: "POST",
     path: "/v0/imports/{import_id}/sync",
+    properties: { import_id: str("Import id") },
+    required: ["import_id"],
+  },
+  {
+    name: "apply_import",
+    description: "Confirm a finished import (status ready): moves everything it copied into the organization in one step. Until then nothing it copied is visible or active.",
+    method: "POST",
+    path: "/v0/imports/{import_id}/apply",
+    properties: { import_id: str("Import id") },
+    required: ["import_id"],
+  },
+  {
+    name: "discard_import",
+    description: "Roll an import back: stops it and removes everything it copied (domains, inboxes, mail, lists). The organization is left as it was before the import.",
+    method: "POST",
+    path: "/v0/imports/{import_id}/discard",
     properties: { import_id: str("Import id") },
     required: ["import_id"],
   },

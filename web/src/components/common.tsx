@@ -90,6 +90,9 @@ const STATUS_STYLES: Record<string, string> = {
   completed: "border-success/30 bg-success/10 text-success",
   done: "border-success/30 bg-success/10 text-success",
   cancelled: "text-muted-foreground",
+  ready: "border-brand/30 bg-brand/10 text-brand",
+  discarding: "border-warning/30 bg-warning/10 text-warning",
+  discarded: "text-muted-foreground",
 };
 
 export function StatusBadge({ status, className }: { status: string; className?: string }) {
@@ -119,12 +122,14 @@ export function ConfirmDelete({
   onConfirm,
   trigger,
   confirmLabel = "Delete",
+  destructive = true,
 }: {
   title: string;
   description: string;
   onConfirm: () => Promise<void>;
   trigger: React.ReactNode;
   confirmLabel?: string;
+  destructive?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -139,7 +144,7 @@ export function ConfirmDelete({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            className="bg-destructive text-white hover:bg-destructive/90"
+            className={destructive ? "bg-destructive text-white hover:bg-destructive/90" : undefined}
             disabled={busy}
             onClick={async (e) => {
               e.preventDefault();

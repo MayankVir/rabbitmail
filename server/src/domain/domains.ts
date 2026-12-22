@@ -157,8 +157,8 @@ async function provision(
     : false;
   const tenant = (s.config.sesTenantsEnabled || orgOnTenant) && input.orgId ? tenantName(input.orgId) : undefined;
   if (tenant) await s.mailer.ensureTenant(tenant);
-  try {
-    await s.mailer.createDomainIdentity({
+  const create = () =>
+    s.mailer.createDomainIdentity({
       domain: name,
       selector: DKIM_SELECTOR,
       privateKeyBase64: key.privateKey,
@@ -166,6 +166,16 @@ async function provision(
       configurationSet: s.config.configSetDefault,
       tenant,
     });
+  try {
+    try {
+      await create();
+    } catch (e: any) {
+      // Our own leftover (e.g. an earlier attempt that failed halfway, with no row here): replace it.
+      if (e?.name !== "AlreadyExistsException" || !(await s.mailer.isOwnIdentity?.(name))) throw e;
+      s.log("warn", "replacing leftover identity", { domain: name });
+      await s.mailer.deleteDomainIdentity(name);
+      await create();
+    }
   } catch (e: any) {
     if (e?.name === "AlreadyExistsException") {
       // The identity exists in this SES account but not in our database: it belongs to someone

@@ -42,7 +42,12 @@ curl -X POST https://api.rabbitmail.cc/v0/imports \
 | `options.inboxes` | Only these AgentMail inbox addresses. Default: all. |
 | `options.drafts`, `options.webhooks`, `options.lists` | `false` to skip |
 
-The import runs in the background in four phases: **setup** (pods, domains, inboxes, lists, webhooks), **history** (each inbox, page by page), **verify** (retries failures, compares counts) and **done**. It saves its place as it goes, so it survives restarts. If AgentMail rate-limits it, it waits and continues. If the key is revoked, it pauses until you resume it with a new one.
+The import runs in the background in four phases: **setup** (pods, domains, inboxes, lists, webhooks), **history** (each inbox, page by page), **verify** (retries failures, compares counts) and **done**.
+
+Everything is copied into a holding area, not into your organization. Half-copied data never mixes with what you already have. When the import reaches `status: ready`, review the report, then:
+
+- **Apply** (`POST /v0/imports/{id}/apply`) moves everything into your organization in one step.
+- **Discard** (`POST /v0/imports/{id}/discard`) removes everything the import copied and leaves your organization as it was. You can discard at any point before applying, including halfway through. It saves its place as it goes, so it survives restarts. If AgentMail rate-limits it, it waits and continues. If the key is revoked, it pauses until you resume it with a new one.
 
 Follow it with `GET /v0/imports/{id}`:
 
@@ -60,10 +65,10 @@ Follow it with `GET /v0/imports/{id}`:
 
 ## Switch over
 
-1. **Import.** Wait for `phase: done`.
+1. **Import.** Wait for `status: ready`, review the report and apply it.
 2. **Verify your domains.** Publish the DNS records shown for each domain on the Domains page. They can sit next to AgentMail's records.
 3. **Move MX.** Point your domains' MX records at RabbitMail. New mail now arrives here.
-4. **Catch up.** `POST /v0/imports/{id}/sync` (**Catch up** in the console) copies anything that reached AgentMail during the DNS change, plus any inboxes created since. Nothing is duplicated.
+4. **Catch up.** `POST /v0/imports/{id}/sync` (**Catch up** in the console) copies anything that reached AgentMail during the DNS change, plus any inboxes created since. Nothing is duplicated. Apply it when it's ready.
 5. **Switch your code.** Use `https://api.rabbitmail.cc` as the base URL and a RabbitMail API key.
 6. **Webhooks.** Put the new signing secret in your endpoint, then switch the imported webhooks on.
 7. **Finish.** `POST /v0/imports/{id}/finish` deletes the AgentMail key. Keep your AgentMail account for a couple of weeks as a fallback.
@@ -76,9 +81,10 @@ Follow it with `GET /v0/imports/{id}`:
 | `GET /v0/imports` | `list_imports` | Imports, newest first |
 | `GET /v0/imports/{id}` | `get_import` | Progress, totals, per-inbox counts, report |
 | `POST /v0/imports/{id}/pause` · `/resume` | | Pause; resume (pass `api_key` if it was removed or revoked) |
+| `POST /v0/imports/{id}/apply` | `apply_import` | Move a `ready` import into your organization |
+| `POST /v0/imports/{id}/discard` | `discard_import` | Stop and remove everything the import copied. Your organization is left as it was. |
 | `POST /v0/imports/{id}/sync` | `sync_import` | Catch-up run on a completed import |
 | `POST /v0/imports/{id}/finish` | `finish_import` | Delete the stored AgentMail key |
-| `POST /v0/imports/{id}/cancel` | | Stop and delete the key. Copied data stays. |
 | `POST /v0/imports/lookup` `{kind, ids}` | `lookup_imported_ids` | AgentMail ids → RabbitMail ids. `kind`: pod, domain, inbox, thread, message, draft, webhook. |
 
 Cold email isn't allowed on RabbitMail, and that includes imported accounts.

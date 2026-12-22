@@ -246,7 +246,9 @@ export async function sendDraft(s: Services, a: Auth, draftId: string, body: unk
 /** Scheduled: send drafts whose send_at has passed. Failed sends are not retried (like AgentMail). */
 export async function sendDueDrafts(s: Services, limit = 25) {
   const due = await s.db.query<any>(
-    `${DRAFT_SELECT} WHERE d.send_status = 'scheduled' AND d.send_at <= $1::timestamptz ORDER BY d.send_at LIMIT $2::int`,
+    `${DRAFT_SELECT} WHERE d.send_status = 'scheduled' AND d.send_at <= $1::timestamptz
+       AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = d.org_id AND o.staging_for IS NOT NULL)
+     ORDER BY d.send_at LIMIT $2::int`,
     [s.now(), limit],
   );
   let sent = 0;

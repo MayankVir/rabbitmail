@@ -6,7 +6,7 @@ import { listLimits, updateLimits } from "../domain/limits";
 import { getOrganization, createOrganization, suspendOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
 import { requireOrgKey } from "../domain/auth";
 import { createApiKey, deleteApiKey, listApiKeys, rotateApiKey } from "../domain/apiKeys";
-import { cancelImport, finishImport, getImport, listImports, lookupIds, pauseImport, resumeImport, startImport, syncImport } from "../domain/imports";
+import { applyImport, cancelImport, discardImport, finishImport, getImport, listImports, lookupIds, pauseImport, resumeImport, startImport, syncImport } from "../domain/imports";
 import { autoAssign, createPod, deletePod, getPod, listPods, regroupThreads, resolvePod, updatePod } from "../domain/pods";
 import { metadataFiltersFromQuery } from "../domain/metadata";
 import { syncMetadata } from "../domain/metadataSync";
@@ -84,6 +84,8 @@ const MANAGER_ONLY: [string, string][] = [
   ["POST", "/v0/imports/:id/sync"],
   ["POST", "/v0/imports/:id/finish"],
   ["POST", "/v0/imports/:id/cancel"],
+  ["POST", "/v0/imports/:id/apply"],
+  ["POST", "/v0/imports/:id/discard"],
   ["PATCH", "/v0/pods/:pod"],
   ["DELETE", "/v0/pods/:pod"],
   ["POST", "/v0/pods/:pod/domains"],
@@ -274,6 +276,8 @@ export function buildRouter(): Router {
   r.post("/v0/imports/:id/sync", (c) => syncImport(c.s, c.auth, c.params.id, c.json));
   r.post("/v0/imports/:id/finish", (c) => finishImport(c.s, c.auth, c.params.id));
   r.post("/v0/imports/:id/cancel", (c) => cancelImport(c.s, c.auth, c.params.id));
+  r.post("/v0/imports/:id/apply", (c) => applyImport(c.s, c.auth, c.params.id));
+  r.post("/v0/imports/:id/discard", (c) => discardImport(c.s, c.auth, c.params.id));
   r.get("/v0/pods/:pod", (c) => getPod(c.s, c.auth, c.params.pod));
   r.patch("/v0/pods/:pod", (c) => updatePod(c.s, c.auth, c.params.pod, c.json));
   r.delete("/v0/pods/:pod", (c) => deletePod(c.s, c.auth, c.params.pod));

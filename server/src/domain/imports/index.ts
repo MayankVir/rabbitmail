@@ -12,6 +12,7 @@ import { type Auth, requireOrgKey } from "../auth";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors";
 import { domainOf } from "../../lib/addresses";
 import { planOf } from "../orgs";
+import { tenantName } from "../domains";
 import { isUuid } from "../../lib/ids";
 import { parse, z } from "../../lib/validate";
 import { open, seal } from "../../lib/secretBox";
@@ -71,6 +72,9 @@ function serialize(r: ImportRow, inboxes?: any[]) {
     phase: r.phase,
     options: r.options,
     sync_count: r.sync_count,
+    /** Staged: the data waits in a hidden staging area until applied. */
+    staged: !!r.staging_org_id,
+    applied_at: r.applied_at,
     error: r.error,
     next_run_at: r.next_run_at,
     ...(t ? { totals: t } : {}),
@@ -171,19 +175,32 @@ async function preflight(s: Services, a: Auth, base: string, key: string, option
   return counts;
 }
 
+/** A hidden organization the import fills; nothing in it is visible or active until applied. */
+async function createStagingOrg(s: Services, a: Auth) {
+  const r = await s.db.one<{ id: string }>(
+    "INSERT INTO organizations (name, plan, staging_for) VALUES ($1, $2, $3::uuid) RETURNING id",
+    [`${a.org.name} (AgentMail import, staging)`, a.org.plan, a.orgId],
+  );
+  return r!.id;
+}
+
 export async function startImport(s: Services, a: Auth, body: unknown) {
   requireOrgKey(a);
   const input = parse(StartImport, body);
-  const active = await s.db.one("SELECT id FROM imports WHERE org_id = $1::uuid AND status IN ('running', 'paused')", [a.orgId]);
-  if (active) throw conflict("import_in_progress", "An import is already in progress. Finish or cancel it first.");
+  const active = await s.db.one(
+    "SELECT id FROM imports WHERE org_id = $1::uuid AND status IN ('running', 'paused', 'ready', 'discarding')",
+    [a.orgId],
+  );
+  if (active) throw conflict("import_in_progress", "An import is already in progress. Apply or discard it first.");
   const base = input.region === "eu" ? AGENTMAIL_BASES[1] : AGENTMAIL_BASES[0];
   const key = input.api_key.trim();
   await checkKey(s, base, key);
   const counts = await preflight(s, a, base, key, input.options ?? {});
+  const staging = await createStagingOrg(s, a);
   const r = await s.db.one<ImportRow>(
-    `INSERT INTO imports (org_id, source, api_base, secret_enc, key_hint, options, created_by, report)
-     VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb) RETURNING *`,
-    [a.orgId, SOURCE, base, seal(key), key.slice(-4), input.options ?? {}, a.user?.username ?? a.keyId, { source_counts: counts }],
+    `INSERT INTO imports (org_id, source, api_base, secret_enc, key_hint, options, created_by, report, staging_org_id)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9::uuid) RETURNING *`,
+    [a.orgId, SOURCE, base, seal(key), key.slice(-4), input.options ?? {}, a.user?.username ?? a.keyId, { source_counts: counts }, staging],
   );
   return { status: 201, body: serialize(r!, []) };
 }
@@ -230,12 +247,14 @@ export async function syncImport(s: Services, a: Auth, id: string, body: unknown
   if (!input?.api_key && !r.secret_enc) throw badRequest("api_key is required: the stored key was removed");
   if (input?.api_key) await checkKey(s, r.api_base, input.api_key.trim());
   await preflight(s, a, r.api_base, input?.api_key?.trim() ?? open(r.secret_enc!), r.options ?? {});
+  const staging = await createStagingOrg(s, a);
   await s.db.exec(
     `UPDATE imports SET status = 'running', phase = 'setup', sync_after = coalesce(finished_at, started_at), sync_count = sync_count + 1,
+            staging_org_id = $4::uuid,
             started_at = now(), finished_at = NULL, error = NULL, next_run_at = NULL,
             secret_enc = coalesce($2, secret_enc), key_hint = coalesce($3, key_hint), updated_at = now()
       WHERE id = $1::uuid`,
-    [r.id, input?.api_key ? seal(input.api_key.trim()) : null, input?.api_key ? input.api_key.trim().slice(-4) : null],
+    [r.id, input?.api_key ? seal(input.api_key.trim()) : null, input?.api_key ? input.api_key.trim().slice(-4) : null, staging],
   );
   return getImport(s, a, id);
 }
@@ -248,14 +267,92 @@ export async function finishImport(s: Services, a: Auth, id: string) {
   return getImport(s, a, id);
 }
 
-/** Stop and forget the key. What was already copied stays. */
-export async function cancelImport(s: Services, a: Auth, id: string) {
+/**
+ * Roll back: stop the import and remove everything it copied. A staged import is removed with its
+ * staging organization; an older (direct) import removes only what it created. Runs in the background.
+ */
+export async function discardImport(s: Services, a: Auth, id: string) {
   const r = await getRow(s, a, id);
+  if (r.status === "discarding" || r.status === "discarded") return getImport(s, a, id);
+  if (r.status === "completed" && r.staging_org_id === null && r.applied_at) {
+    throw conflict("invalid_state", "This import was applied. Its data is part of the organization now.");
+  }
   await s.db.exec(
-    `UPDATE imports SET status = CASE WHEN status = 'completed' THEN status ELSE 'cancelled' END, secret_enc = NULL,
-            finished_at = coalesce(finished_at, now()), updated_at = now() WHERE id = $1::uuid`,
+    "UPDATE imports SET status = 'discarding', secret_enc = NULL, error = NULL, next_run_at = NULL, updated_at = now() WHERE id = $1::uuid",
     [r.id],
   );
+  return getImport(s, a, id);
+}
+
+export const cancelImport = discardImport;
+
+/**
+ * Confirm a staged import: move everything from the staging organization into this one, in one
+ * transaction. Lists, suppressions and webhooks only take effect from here on.
+ */
+export async function applyImport(s: Services, a: Auth, id: string) {
+  const r = await getRow(s, a, id);
+  if (r.status !== "ready" || !r.staging_org_id) throw conflict("invalid_state", `Only an import that is ready can be applied (this one is ${r.status})`);
+  const S = r.staging_org_id;
+  const T = r.org_id;
+  await s.db.tx(async (db) => {
+    // Pods already here (same client_id) absorb their staged twins.
+    for (const table of ["domains", "inboxes", "threads", "messages", "drafts", "events", "list_entries"]) {
+      await db.exec(
+        `UPDATE ${table} x SET pod_id = tp.id FROM pods sp JOIN pods tp ON tp.org_id = $2::uuid AND tp.client_id = sp.client_id
+          WHERE sp.org_id = $1::uuid AND x.pod_id = sp.id`,
+        [S, T],
+      );
+    }
+    await db.exec("DELETE FROM pods sp WHERE sp.org_id = $1::uuid AND EXISTS (SELECT 1 FROM pods tp WHERE tp.org_id = $2::uuid AND tp.client_id = sp.client_id)", [S, T]);
+    await db.exec("UPDATE pods SET org_id = $2::uuid WHERE org_id = $1::uuid", [S, T]);
+    await db.exec(
+      `UPDATE inboxes i SET client_id = NULL WHERE i.org_id = $1::uuid
+         AND EXISTS (SELECT 1 FROM inboxes t WHERE t.org_id = $2::uuid AND t.client_id = i.client_id)`,
+      [S, T],
+    );
+    await db.exec(
+      `UPDATE webhooks w SET client_id = NULL WHERE w.org_id = $1::uuid
+         AND EXISTS (SELECT 1 FROM webhooks t WHERE t.org_id = $2::uuid AND t.client_id = w.client_id)`,
+      [S, T],
+    );
+    for (const table of ["domains", "inboxes", "threads", "messages", "attachments", "drafts", "events", "webhooks"]) {
+      await db.exec(`UPDATE ${table} SET org_id = $2::uuid WHERE org_id = $1::uuid`, [S, T]);
+    }
+    await db.exec(
+      `INSERT INTO list_entries (org_id, pod_id, inbox_id, direction, list_type, entry, reason, created_at)
+       SELECT $2::uuid, pod_id, inbox_id, direction, list_type, entry, reason, created_at FROM list_entries WHERE org_id = $1::uuid
+       ON CONFLICT DO NOTHING`,
+      [S, T],
+    );
+    await db.exec(
+      `INSERT INTO suppressions (org_id, address, reason, detail, created_at)
+       SELECT $2::uuid, address, reason, detail, created_at FROM suppressions WHERE org_id = $1::uuid ON CONFLICT DO NOTHING`,
+      [S, T],
+    );
+    await db.exec(
+      `INSERT INTO import_id_map (org_id, source, kind, source_id, target_id, import_id, created_at)
+       SELECT $2::uuid, source, kind, source_id, target_id, import_id, created_at FROM import_id_map WHERE org_id = $1::uuid
+       ON CONFLICT DO NOTHING`,
+      [S, T],
+    );
+    await db.exec("UPDATE imports SET staging_org_id = NULL, status = 'completed', applied_at = now(), updated_at = now() WHERE id = $1::uuid", [r.id]);
+    await db.exec("DELETE FROM organizations WHERE id = $1::uuid AND staging_for = $2::uuid", [S, T]);
+  });
+  // Domains registered under the staging org's sending tenant move to this org's.
+  const tenanted = await s.db.query<{ id: string; name: string }>(
+    "SELECT id, name FROM domains WHERE org_id = $1::uuid AND ses_tenant = $2",
+    [T, tenantName(S)],
+  );
+  for (const d of tenanted) {
+    try {
+      await s.mailer.ensureTenant(tenantName(T));
+      await s.mailer.associateIdentity(tenantName(T), d.name);
+      await s.db.exec("UPDATE domains SET ses_tenant = $2 WHERE id = $1::uuid", [d.id, tenantName(T)]);
+    } catch (e) {
+      s.log("warn", "import apply: tenant move failed", { domain: d.name, error: String(e) });
+    }
+  }
   return getImport(s, a, id);
 }
 

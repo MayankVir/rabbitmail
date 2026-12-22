@@ -69,8 +69,9 @@ export class SesMailer implements Mailer {
       sharedDomain?: string;
       eventsTopicArn?: string;
     },
-    private ses = new SESv2Client({}),
-    private sesV1 = new SESClient({}),
+    // Adaptive retries: domain registration is rate limited (about 1/s) and must not fail halfway.
+    private ses = new SESv2Client({ maxAttempts: 8, retryMode: "adaptive" }),
+    private sesV1 = new SESClient({ maxAttempts: 8, retryMode: "adaptive" }),
   ) {}
 
   async sendRaw(input: SendRawInput) {
@@ -103,15 +104,31 @@ export class SesMailer implements Mailer {
         Tags: [{ Key: "rabbitmail", Value: "true" }],
       }),
     );
-    await this.ses.send(
-      new PutEmailIdentityMailFromAttributesCommand({
-        EmailIdentity: input.domain,
-        MailFromDomain: input.mailFromDomain,
-        BehaviorOnMxFailure: "USE_DEFAULT_VALUE",
-      }),
-    );
-    if (input.tenant) await this.associate(input.tenant, this.identityArn(input.domain));
-    await this.publishIdentityEvents(input.domain);
+    try {
+      await this.ses.send(
+        new PutEmailIdentityMailFromAttributesCommand({
+          EmailIdentity: input.domain,
+          MailFromDomain: input.mailFromDomain,
+          BehaviorOnMxFailure: "USE_DEFAULT_VALUE",
+        }),
+      );
+      if (input.tenant) await this.associate(input.tenant, this.identityArn(input.domain));
+      await this.publishIdentityEvents(input.domain);
+    } catch (e) {
+      // Never leave a half-configured identity behind: it would block registering the domain again.
+      await this.deleteDomainIdentity(input.domain).catch(() => undefined);
+      throw e;
+    }
+  }
+
+  /** True when the identity was created by RabbitMail (tagged at creation). */
+  async isOwnIdentity(domain: string) {
+    try {
+      const r = await this.ses.send(new GetEmailIdentityCommand({ EmailIdentity: domain }));
+      return (r.Tags ?? []).some((t) => t.Key === "rabbitmail" && t.Value === "true");
+    } catch {
+      return false;
+    }
   }
 
   /** Publish bounce, complaint, and delivery for every message from this domain. */

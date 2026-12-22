@@ -40,6 +40,8 @@ export interface Mailer {
   }): Promise<void>;
   getDomainIdentity(domain: string): Promise<DomainIdentityStatus>;
   deleteDomainIdentity(domain: string): Promise<void>;
+  /** The identity exists and was created by RabbitMail. Optional: lets a leftover identity be recreated. */
+  isOwnIdentity?(domain: string): Promise<boolean>;
   ensureTenant(tenant: string): Promise<void>;
   /** Attach an existing domain identity to a tenant. Idempotent. */
   associateIdentity(tenant: string, domain: string): Promise<void>;

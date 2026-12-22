@@ -143,6 +143,13 @@ async function drain() {
   throw new Error("import did not finish");
 }
 
+async function apply(id: string, key: string) {
+  const r = await h.call("POST", `/v0/imports/${id}/apply`, { key });
+  expect(r.status).toBe(200);
+  expect(r.body).toMatchObject({ status: "completed" });
+  return r.body;
+}
+
 describe("AgentMail import", () => {
   it("copies the whole account with history, keeps threads and Message-IDs, and catches up", async () => {
     const am = fakeAgentMail();
@@ -160,8 +167,13 @@ describe("AgentMail import", () => {
 
     await drain();
     const id = start.body.import_id;
+    // Staged: nothing is in the organization until the import is applied.
+    expect((await h.call("GET", `/v0/imports/${id}`, { key })).body).toMatchObject({ status: "ready", phase: "done", staged: true });
+    expect((await h.call("GET", "/v0/inboxes", { key })).body.count).toBe(0);
+    expect((await h.call("GET", "/v0/domains", { key })).body.domains ?? []).toHaveLength(0);
+    await apply(id, key);
     const imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
-    expect(imp).toMatchObject({ status: "completed", phase: "done", error: null });
+    expect(imp).toMatchObject({ status: "completed", phase: "done", error: null, staged: false });
     expect(imp.totals).toMatchObject({ inboxes: 2, inboxes_done: 2, messages_listed: 4, messages_imported: 4, messages_failed: 0, drafts: 1 });
     expect(imp.report.verification).toMatchObject({ ok: true, listed: 4, imported: 4, failed: 0 });
     expect(imp.report.inboxes.readdressed).toEqual([{ from: "bot@agentmail.to", to: `bot@${SHARED}` }]);
@@ -224,6 +236,7 @@ describe("AgentMail import", () => {
     const sync = await h.call("POST", `/v0/imports/${id}/sync`, { key });
     expect(sync.body).toMatchObject({ status: "running", sync_count: 1 });
     await drain();
+    await apply(id, key);
     const after = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
     expect(after).toMatchObject({ status: "completed" });
     expect(after.totals.messages_imported).toBe(5);
@@ -253,6 +266,7 @@ describe("AgentMail import", () => {
     expect(start.body.report.source_counts).toMatchObject({ domains: 1, inboxes: 2, new_domains: 1, new_inboxes: 2 });
     await drain();
     const id = start.body.import_id;
+    await apply(id, key);
 
     // A new inbox appears at AgentMail with old mail; the catch-up copies all of it, not just recent mail.
     am.extraInboxes.push({ inbox_id: "sales@acme.example", email: "sales@acme.example", pod_id: "am-p1" });
@@ -264,6 +278,7 @@ describe("AgentMail import", () => {
     ];
     expect((await h.call("POST", `/v0/imports/${id}/sync`, { key })).status).toBe(200);
     await drain();
+    await apply(id, key);
     const imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
     expect(imp.inboxes.find((i: any) => i.inbox_id === "sales@acme.example")).toMatchObject({ status: "done", imported: 1 });
     expect(imp.report.verification.ok).toBe(true);
@@ -296,7 +311,7 @@ describe("AgentMail import", () => {
     const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
     await drain();
     const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
-    expect(imp).toMatchObject({ status: "completed", error: null });
+    expect(imp).toMatchObject({ status: "ready", error: null });
     expect(imp.report.domains[0]).toMatchObject({ domain: "acme.example", ok: true });
     expect(imp.totals.messages_imported).toBe(4);
   }, 30_000);
@@ -317,8 +332,71 @@ describe("AgentMail import", () => {
     expect((await h.call("POST", `/v0/imports/${id}/resume`, { key, body: { api_key: KEY } })).status).toBe(200);
     await drain();
     imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
-    expect(imp).toMatchObject({ status: "completed" });
+    expect(imp).toMatchObject({ status: "ready" });
     expect(imp.totals).toMatchObject({ inboxes: 1, messages_imported: 1 });
+  });
+
+  it("discard rolls a staged import back without touching existing data", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const mine = await h.call("POST", "/v0/domains", { key, body: { domain: "mine.example", inbox_count: 0 } });
+    expect(mine.status).toBe(201);
+    await h.call("POST", "/v0/inboxes", { key, body: { username: "keep" } });
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    const id = start.body.import_id;
+    await drain();
+    expect((await h.call("GET", `/v0/imports/${id}`, { key })).body.status).toBe("ready");
+    const d = await h.call("POST", `/v0/imports/${id}/discard`, { key });
+    expect(d.status).toBe(200);
+    expect(d.body.status).toBe("discarding");
+    await drain();
+    const imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
+    expect(imp).toMatchObject({ status: "discarded", key_stored: false });
+    expect(h.mailer.identities.has("acme.example")).toBe(false);
+    const inboxes = (await h.call("GET", "/v0/inboxes", { key })).body.inboxes.map((i: any) => i.inbox_id);
+    expect(inboxes).toEqual([`keep@${SHARED}`]);
+    expect((await h.call("GET", "/v0/domains", { key })).body.domains.map((x: any) => x.domain)).toEqual(["mine.example"]);
+    expect((await h.call("GET", "/v0/imports/lookup", { key })).status).not.toBe(500);
+    expect((await h.call("POST", `/v0/imports/${id}/apply`, { key })).status).toBe(409);
+    // A fresh import can start again, and the domain registers cleanly.
+    const again = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    expect(again.status).toBe(201);
+    await drain();
+    await apply(again.body.import_id, key);
+    expect((await h.call("GET", "/v0/inboxes", { key })).body.count).toBe(3);
+  });
+
+  it("discard rolls back an older import that wrote straight into the organization", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const { key } = await h.newOrg("Acme", "enterprise");
+    await h.call("POST", "/v0/inboxes", { key, body: { username: "keep" } });
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    const id = start.body.import_id;
+    await drain();
+    await apply(id, key);
+    // Make it look like an import from before staging, paused halfway.
+    await h.s.db.exec("UPDATE imports SET status='paused', applied_at=NULL WHERE id=$1::uuid", [id]);
+    expect((await h.call("POST", `/v0/imports/${id}/discard`, { key })).status).toBe(200);
+    await drain();
+    expect((await h.call("GET", `/v0/imports/${id}`, { key })).body.status).toBe("discarded");
+    expect((await h.call("GET", "/v0/inboxes", { key })).body.inboxes.map((i: any) => i.inbox_id)).toEqual([`keep@${SHARED}`]);
+    expect((await h.call("GET", "/v0/domains", { key })).body.domains).toHaveLength(0);
+    expect((await h.call("GET", "/v0/lists", { key })).body.entries).toHaveLength(0);
+    expect((await h.call("GET", "/v0/webhooks", { key })).body.webhooks).toHaveLength(0);
+    expect(h.mailer.identities.has("acme.example")).toBe(false);
+  });
+
+  it("replaces our own leftover provider identity instead of reporting the domain taken", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    h.mailer.identities.set("acme.example", { selector: "x", mailFrom: "mail.acme.example", verified: false });
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    await drain();
+    const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
+    expect(imp.report.domains[0]).toMatchObject({ domain: "acme.example", ok: true });
   });
 
   it("is admin-guarded for console members and needs an org key", async () => {

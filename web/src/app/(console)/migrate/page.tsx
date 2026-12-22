@@ -12,7 +12,7 @@ import {
   PlayIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
-  XIcon,
+  Undo2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,9 @@ interface ImportJob {
   region: "us" | "eu";
   key_hint: string | null;
   key_stored: boolean;
-  status: "running" | "paused" | "completed" | "failed" | "cancelled";
+  status: "running" | "paused" | "ready" | "completed" | "failed" | "cancelled" | "discarding" | "discarded";
+  staged: boolean;
+  applied_at: string | null;
   phase: "setup" | "history" | "verify" | "done";
   sync_count: number;
   error: string | null;
@@ -94,7 +96,7 @@ const PHASES: { key: ImportJob["phase"]; label: string; hint: string }[] = [
   { key: "setup", label: "Setup", hint: "Pods, domains, inboxes, lists, webhooks" },
   { key: "history", label: "History", hint: "Every message, attachment and draft" },
   { key: "verify", label: "Verify", hint: "Retry failures, compare counts" },
-  { key: "done", label: "Done", hint: "Ready for cutover" },
+  { key: "done", label: "Review", hint: "Apply it, or discard it" },
 ];
 
 function StartForm({ onStarted }: { onStarted: (id: string) => void }) {
@@ -248,7 +250,7 @@ function KeyPrompt({ label, icon, onSubmit }: { label: string; icon: React.React
 function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const api = useApi();
   const { data: job, mutate } = useApiData<ImportJob>(`/v0/imports/${id}`, {
-    refreshInterval: (j) => (j?.status === "running" ? 4000 : 0),
+    refreshInterval: (j) => (j?.status === "running" || j?.status === "discarding" ? 4000 : 0),
   });
   const [busy, setBusy] = useState<string | null>(null);
   if (!job) return <Skeleton className="h-96 w-full" />;
@@ -313,15 +315,33 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
               }
             />
           )}
-          {(job.status === "running" || job.status === "paused" || job.status === "failed") && (
+          {job.status === "ready" && (
             <ConfirmDelete
-              title="Cancel this import?"
-              description="The import stops and the AgentMail key is deleted. What was already copied stays."
-              confirmLabel="Cancel import"
-              onConfirm={() => act("cancel")}
+              title="Apply this import?"
+              description="Everything copied from AgentMail (domains, inboxes, mail, lists, webhooks) moves into this organization in one step. Nothing is sent and webhooks stay switched off."
+              confirmLabel="Apply"
+              destructive={false}
+              onConfirm={() => act("apply")}
+              trigger={
+                <Button size="sm" disabled={!!busy}>
+                  {busy === "apply" ? <Loader2Icon className="animate-spin" /> : <CheckCircle2Icon />} Apply
+                </Button>
+              }
+            />
+          )}
+          {(job.status === "running" || job.status === "paused" || job.status === "failed" || job.status === "ready") && !job.applied_at && (
+            <ConfirmDelete
+              title="Discard this import?"
+              description={
+                job.staged
+                  ? "The import stops and everything it copied is removed. Your organization is left exactly as it was. The AgentMail key is deleted."
+                  : "The import stops and everything it copied into this organization (its domains, inboxes, mail, lists and webhooks) is removed. What you had before stays. The AgentMail key is deleted."
+              }
+              confirmLabel="Discard import"
+              onConfirm={() => act("discard")}
               trigger={
                 <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" disabled={!!busy}>
-                  <XIcon /> Cancel
+                  <Undo2Icon /> Discard
                 </Button>
               }
             />
@@ -337,6 +357,27 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
             {job.next_run_at && job.status === "running" ? ` Next try ${timeAgo(job.next_run_at)}.` : ""}
           </span>
         </div>
+      )}
+
+      {job.status === "ready" && (
+        <div className="flex items-start gap-2 rounded-md border border-brand/30 bg-brand/5 p-3 text-sm">
+          <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-brand" />
+          <span>
+            Copied and checked, but not in your organization yet. Review the report below, then <span className="font-medium">Apply</span> to move it all
+            in at once, or <span className="font-medium">Discard</span> to throw it away.
+          </span>
+        </div>
+      )}
+      {job.status === "running" && job.staged && (
+        <p className="text-xs text-muted-foreground">Copying into a holding area. Nothing shows up in your organization until you apply the import at the end.</p>
+      )}
+      {job.status === "discarding" && (
+        <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
+          <Loader2Icon className="size-4 animate-spin" /> Removing everything this import copied…
+        </div>
+      )}
+      {job.status === "discarded" && (
+        <p className="text-sm text-muted-foreground">Discarded. Everything this import copied was removed. You can start a new import above.</p>
       )}
 
       <Phases job={job} />
@@ -518,10 +559,10 @@ function Section({ title, empty, children }: { title: string; empty: string; chi
 
 function Cutover() {
   const steps = [
-    ["Import", "Start the import above and wait for Done. Your agents keep running on AgentMail meanwhile."],
+    ["Import", "Start the import above. It copies into a holding area; when it's ready, review the report and click Apply. Your agents keep running on AgentMail meanwhile."],
     ["Verify domains", "Publish the DNS records for each custom domain. Keep AgentMail's records until the switch."],
     ["Switch MX", "Point your domains' MX records at RabbitMail. New mail now arrives here."],
-    ["Catch up", "Click Catch up: anything that reached AgentMail during the DNS change is copied over."],
+    ["Catch up", "Click Catch up, then Apply: anything that reached AgentMail during the DNS change is copied over."],
     ["Switch your code", "Change the base URL to https://api.rabbitmail.cc and use a RabbitMail API key. The API paths are the same."],
     ["Webhooks", "Update your endpoint's signing secret, then switch the imported webhooks on."],
     ["Finish", "Click Finish to delete the AgentMail key. Keep the AgentMail account for a couple of weeks as a fallback."],
@@ -551,7 +592,7 @@ export default function MigratePage() {
   const { data, mutate } = useApiData<{ imports: ImportJob[] }>("/v0/imports");
   const [picked, setPicked] = useState<string | null>(null);
   const imports = data?.imports ?? [];
-  const active = imports.find((i) => i.status === "running" || i.status === "paused");
+  const active = imports.find((i) => ["running", "paused", "ready", "discarding"].includes(i.status));
   const current = picked ?? active?.import_id ?? imports[0]?.import_id ?? null;
 
   return (

@@ -95,7 +95,7 @@ export async function userOrgs(s: Services, u: Pick<UserRow, "id" | "is_superadm
   const rows = await s.db.query<OrgRow & { role: Role | null }>(
     u.is_superadmin
       ? `SELECT o.*, m.role FROM organizations o LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $1::uuid
-          ORDER BY (m.role IS NULL), o.name, o.created_at`
+          WHERE o.staging_for IS NULL ORDER BY (m.role IS NULL), o.name, o.created_at`
       : `SELECT o.*, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
           WHERE m.user_id = $1::uuid ORDER BY o.name, o.created_at`,
     [u.id],
@@ -367,7 +367,7 @@ export async function adminListOrganizations(s: Services) {
             (SELECT count(*) FROM messages x WHERE x.org_id = o.id AND x.direction = 'inbound' AND x.created_at > now() - interval '1 day')::int AS received_24h,
             (SELECT coalesce(jsonb_agg(u.username ORDER BY u.username), '[]'::jsonb) FROM memberships m JOIN users u ON u.id = m.user_id
               WHERE m.org_id = o.id AND m.role = 'owner') AS owners
-       FROM organizations o ORDER BY o.created_at`,
+       FROM organizations o WHERE o.staging_for IS NULL ORDER BY o.created_at`,
   );
   return {
     count: rows.length,

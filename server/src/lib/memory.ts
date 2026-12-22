@@ -49,6 +49,9 @@ export class MemoryMailer implements Mailer {
       tenant: input.tenant,
     });
   }
+  async isOwnIdentity(domain: string) {
+    return this.identities.has(domain) && !this.foreign.has(domain);
+  }
   async getDomainIdentity(domain: string) {
     const i = this.identities.get(domain);
     if (!i) return { exists: false, verifiedForSending: false };

@@ -27,6 +27,7 @@ import { createWebhook } from "../webhooks";
 import { createDraft } from "../drafts";
 import { DELIVERABLE_EVENT_TYPES } from "../events";
 import { extractReplyHtml, extractReplyText } from "../../inbound/replyExtract";
+import { discardStep } from "./discard";
 import { agentmail, SourceError, SourceRateLimited, type AgentMailClient, type AmMessage } from "./agentmail";
 
 export const SOURCE = "agentmail";
@@ -55,6 +56,9 @@ export interface ImportRow {
   updated_at: string;
   started_at: string;
   finished_at: string | null;
+  /** Where this run writes. Null for imports made before staging existed (they wrote directly). */
+  staging_org_id: string | null;
+  applied_at: string | null;
 }
 
 export interface ImportOptions {
@@ -71,6 +75,8 @@ interface Ctx {
   imp: ImportRow;
   am: AgentMailClient;
   deadline: number;
+  /** The organization the import is for. ctx.imp.org_id is where this run writes (its staging org). */
+  target: string;
   /** Domains that failed in this setup run → why. */
   domainErrors?: Map<string, string>;
 }
@@ -81,7 +87,10 @@ interface Ctx {
 
 export async function mapGet(db: Db, orgId: string, kind: string, sourceId: string): Promise<string | null> {
   const r = await db.one<{ target_id: string }>(
-    "SELECT target_id FROM import_id_map WHERE org_id = $1::uuid AND source = $2 AND kind = $3 AND source_id = $4",
+    `SELECT target_id FROM import_id_map
+      WHERE org_id IN ($1::uuid, (SELECT staging_for FROM organizations WHERE id = $1::uuid))
+        AND source = $2 AND kind = $3 AND source_id = $4
+      LIMIT 1`,
     [orgId, SOURCE, kind, sourceId],
   );
   return r?.target_id ?? null;
@@ -107,7 +116,7 @@ export async function runImports(s: Services, opts: { budgetMs?: number } = {}) 
     `UPDATE imports SET lease_until = now() + make_interval(secs => $1::int), updated_at = now()
       WHERE id = (
         SELECT id FROM imports
-         WHERE status = 'running' AND (lease_until IS NULL OR lease_until < now())
+         WHERE status IN ('running', 'discarding') AND (lease_until IS NULL OR lease_until < now())
            AND (next_run_at IS NULL OR next_run_at <= now())
          ORDER BY updated_at LIMIT 1
          FOR UPDATE SKIP LOCKED)
@@ -120,7 +129,8 @@ export async function runImports(s: Services, opts: { budgetMs?: number } = {}) 
   );
   if (!imp) return { ran: null };
   try {
-    await step(s, imp, started + budget);
+    if (imp.status === "discarding") await discardStep(s, imp, started + budget);
+    else await step(s, imp, started + budget);
   } catch (e: any) {
     await failOrRetry(s, imp, e);
   } finally {
@@ -181,7 +191,7 @@ async function failOrRetry(s: Services, imp: ImportRow, e: any) {
   s.log("error", "import step failed", { import: imp.id, error: String(e?.stack ?? e) });
   await s.db.exec(
     `UPDATE imports SET error = $2, report = jsonb_set(report, '{consecutive_errors}', to_jsonb($3::int)),
-        status = CASE WHEN $3::int >= 10 THEN 'failed' ELSE status END,
+        status = CASE WHEN $3::int >= 10 AND status = 'running' THEN 'failed' ELSE status END,
         next_run_at = now() + make_interval(secs => $4::int)
       WHERE id = $1::uuid`,
     [imp.id, String(e?.message ?? e).slice(0, 1000), fails, Math.min(60 * fails, 900)],
@@ -200,7 +210,16 @@ async function step(s: Services, imp: ImportRow, deadline: number) {
     ]);
     return;
   }
-  const ctx: Ctx = { s, a: await authForOrg(s, imp.org_id), imp, am: agentmail(s, imp.api_base, key), deadline };
+  // Staged imports write into their hidden staging organization until the user applies them.
+  const work = imp.staging_org_id ?? imp.org_id;
+  const ctx: Ctx = {
+    s,
+    a: await authForOrg(s, work),
+    imp: { ...imp, org_id: work },
+    target: imp.org_id,
+    am: agentmail(s, imp.api_base, key),
+    deadline,
+  };
   let phase = imp.phase;
   while (Date.now() < deadline) {
     if (phase === "setup") {
@@ -212,9 +231,10 @@ async function step(s: Services, imp: ImportRow, deadline: number) {
     } else if (phase === "verify") {
       await verify(ctx);
       await s.db.exec(
-        `UPDATE imports SET phase = 'done', status = 'completed', finished_at = now(), error = NULL,
+        `UPDATE imports SET phase = 'done', status = $2, finished_at = now(), error = NULL,
                 report = report - 'consecutive_errors' WHERE id = $1::uuid`,
-        [imp.id],
+        // Staged: wait for the user to apply (or discard) it.
+        [imp.id, imp.staging_org_id ? "ready" : "completed"],
       );
       return;
     } else {
@@ -241,6 +261,7 @@ async function report(s: Services, imp: ImportRow, patch: Record<string, unknown
 
 async function setup(ctx: Ctx) {
   const { s, a, imp, am } = ctx;
+  const orgs = [imp.org_id, ctx.target];
   const opts = imp.options ?? {};
   const notes: string[] = [];
 
@@ -268,7 +289,7 @@ async function setup(ctx: Ctx) {
     let target = await mapGet(s.db, imp.org_id, "domain", d.domain_id);
     if (!target) {
       const mine = await s.db.one<{ id: string; org_id: string | null }>("SELECT id, org_id FROM domains WHERE name = $1", [name]);
-      if (mine && mine.org_id !== imp.org_id) {
+      if (mine && !orgs.includes(mine.org_id ?? "")) {
         domainReport.push({ domain: name, ok: false, error: "Registered by another RabbitMail organization" });
         domainErrors.set(name, "registered by another RabbitMail organization");
         continue;
@@ -300,7 +321,7 @@ async function setup(ctx: Ctx) {
   // Inboxes. Addresses on the customer's domains keep their address; addresses on AgentMail's own
   // domain get the same username on our shared domain (or a close variant when it is taken).
   const ourDomains = new Map(
-    (await s.db.query<{ id: string; name: string; pod_id: string | null }>("SELECT id, name, pod_id FROM domains WHERE org_id = $1::uuid", [imp.org_id])).map(
+    (await s.db.query<{ id: string; name: string; pod_id: string | null }>("SELECT id, name, pod_id FROM domains WHERE org_id = ANY($1::uuid[])", [orgs])).map(
       (d) => [d.name, d],
     ),
   );
@@ -434,12 +455,14 @@ async function importInbox(
   }
   const existing = await s.db.one<{ id: string; org_id: string; address: string }>("SELECT id, org_id, address FROM inboxes WHERE address = $1", [address]);
   if (existing) {
-    if (existing.org_id !== imp.org_id) throw new ApiError(409, "inbox_exists", `${address} belongs to another RabbitMail organization`);
+    if (existing.org_id !== imp.org_id && existing.org_id !== ctx.target) {
+      throw new ApiError(409, "inbox_exists", `${address} belongs to another RabbitMail organization`);
+    }
     return { id: existing.id, address, created: false };
   }
   const limit = planOf(s, a.org.plan).inboxes;
   if (limit !== null) {
-    const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = $1::uuid", [imp.org_id]);
+    const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = ANY($1::uuid[])", [[imp.org_id, ctx.target]]);
     if (c!.n >= limit) throw new ApiError(403, "limit_exceeded", `Your plan allows ${limit} inboxes`);
   }
   const perDomain = planOf(s, a.org.plan).inboxesPerDomain;
@@ -705,7 +728,7 @@ async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: 
   const when = new Date(m.timestamp ?? p?.date ?? m.created_at ?? Date.now());
 
   const id = uuid();
-  const prefix = `messages/${inbox.org_id}/${id}`;
+  const prefix = `messages/${imp.org_id}/${id}`;
   const body = {
     text: textBody,
     html,
@@ -758,7 +781,7 @@ async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: 
       threadId = (await db.one<{ id: string }>(
         `INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at, metadata, lead_email, created_at)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6::jsonb, $7, $5::timestamptz) RETURNING id`,
-        [inbox.org_id, inbox.pod_id, inbox.id, subject, when, { agentmail_thread_id: m.thread_id }, lead],
+        [imp.org_id, inbox.pod_id, inbox.id, subject, when, { agentmail_thread_id: m.thread_id }, lead],
       ))!.id;
       await db.exec(
         `INSERT INTO import_id_map (org_id, source, kind, source_id, target_id, import_id) VALUES ($1::uuid, $2, 'thread', $3, $4, $5::uuid)
@@ -776,7 +799,7 @@ async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: 
          to_tsvector('simple', $25), $26::timestamptz, $26::timestamptz, $27::jsonb, $28)
        ON CONFLICT (inbox_id, rfc_message_id) DO NOTHING`,
       [
-        id, inbox.org_id, pod, inbox.id, threadId, outbound ? "outbound" : "inbound", rfcId, fromAddr ?? "unknown@invalid", to, cc, bcc,
+        id, imp.org_id, pod, inbox.id, threadId, outbound ? "outbound" : "inbound", rfcId, fromAddr ?? "unknown@invalid", to, cc, bcc,
         replyTo, subject, m.preview ?? makePreview(text), sorted, inReplyTo, refs, p ? headerMap(p) : (full?.headers ?? {}), size,
         raw ? `${prefix}/raw.eml` : null, `${prefix}/body.json`, atts.length > 0, outbound ? "sent" : "received", outbound ? delivery : null,
         `${subject ?? ""} ${fromAddr ?? ""} ${text}`.slice(0, 100_000), when, meta, lead,
@@ -787,7 +810,7 @@ async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: 
       await db.exec(
         `INSERT INTO attachments (message_id, org_id, filename, content_type, size_bytes, content_id, inline, s3_key)
          VALUES ($1::uuid, $2::uuid, $3, $4, $5::bigint, $6, $7::boolean, $8)`,
-        [id, inbox.org_id, x.filename ?? null, x.contentType ?? null, x.size, x.cid ?? null, x.inline, x.key],
+        [id, imp.org_id, x.filename ?? null, x.contentType ?? null, x.size, x.cid ?? null, x.inline, x.key],
       );
     }
     await db.exec("SELECT refresh_thread($1::uuid)", [threadId]);
@@ -801,7 +824,7 @@ async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: 
         `INSERT INTO events (id, org_id, pod_id, inbox_id, event_type, message_id, count, deliver, payload, published_at, created_at)
          VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6::uuid, $7::int, false, $8::jsonb, now(), $9::timestamptz)
          ON CONFLICT (id) DO NOTHING`,
-        [`evt_imp_${id.replace(/-/g, "")}_${type}`, inbox.org_id, pod, inbox.id, type, id, count, { event_type: type, imported: true }, when],
+        [`evt_imp_${id.replace(/-/g, "")}_${type}`, imp.org_id, pod, inbox.id, type, id, count, { event_type: type, imported: true }, when],
       );
     }
     // Never mail an address again that bounced or complained at AgentMail.
@@ -809,7 +832,7 @@ async function importMessage(ctx: Ctx, inbox: InboxCtx, sourceInbox: string, m: 
       for (const addr of to) {
         await db.exec(
           "INSERT INTO suppressions (org_id, address, reason, detail) VALUES ($1::uuid, $2, $3, 'Imported from AgentMail') ON CONFLICT DO NOTHING",
-          [inbox.org_id, addr, delivery === "bounced" ? "bounce" : "complaint"],
+          [imp.org_id, addr, delivery === "bounced" ? "bounce" : "complaint"],
         );
       }
     }
