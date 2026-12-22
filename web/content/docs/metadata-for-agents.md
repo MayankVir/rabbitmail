@@ -5,8 +5,8 @@ RabbitMail can store your own data, such as lead source, campaign and lead, on e
 You can use the MCP tools or the REST API. Both use your existing API key, and the examples show both.
 
 ```
-MCP:   POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp
-REST:  https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/...
+MCP:   POST https://api.rabbitmail.cc/mcp
+REST:  https://api.rabbitmail.cc/v0/...
 Auth:  Authorization: Bearer rm_...
 ```
 

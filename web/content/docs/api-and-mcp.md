@@ -1,6 +1,6 @@
 # RabbitMail API and MCP
 
-Base URL: `https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com`
+Base URL: `https://api.rabbitmail.cc`
 
 Every domain is your own: there is no shared domain, so every inbox is created on a domain you registered and verified.
 
@@ -26,7 +26,7 @@ When the server is over its request limit it responds `429` and sets `Retry-Afte
 ### Register a domain
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains \
+curl -sS https://api.rabbitmail.cc/v0/domains \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"domain":"mail.example.com"}'
@@ -39,7 +39,7 @@ The response includes the new inboxes and the DNS records to publish. One of the
 By default five inboxes with random names are created (fewer, if your plan allows fewer per domain). Name them yourself with `inbox_usernames`, and set how many with `inbox_count`:
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains \
+curl -sS https://api.rabbitmail.cc/v0/domains \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"domain":"mail.example.com","inbox_usernames":["hello","sales","support"]}'
@@ -59,10 +59,10 @@ A domain holds at most the **inboxes per domain** allowed by your plan (see Limi
 Publish those records, then check them:
 
 ```bash
-curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains/DOMAIN_ID/publish-dns \
+curl -sS -X POST https://api.rabbitmail.cc/v0/domains/DOMAIN_ID/publish-dns \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 
-curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains/DOMAIN_ID/verify \
+curl -sS -X POST https://api.rabbitmail.cc/v0/domains/DOMAIN_ID/verify \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -71,7 +71,7 @@ curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlights
 ### Create an inbox
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes \
+curl -sS https://api.rabbitmail.cc/v0/inboxes \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"username":"jane","domain":"mail.example.com","display_name":"Jane"}'
@@ -82,7 +82,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 ### List inboxes
 
 ```bash
-curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes?domain=mail.example.com" \
+curl -sS "https://api.rabbitmail.cc/v0/inboxes?domain=mail.example.com" \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -91,7 +91,7 @@ Use the inbox email address, such as `jane@mail.example.com`, as `inbox_id` in t
 ### Send
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@mail.example.com/messages/send \
+curl -sS https://api.rabbitmail.cc/v0/inboxes/jane@mail.example.com/messages/send \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: campaign-42-lead-18-step-1" \
@@ -105,7 +105,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 The response has `message_id` and `thread_id`. A follow-up in that thread:
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@mail.example.com/messages/send \
+curl -sS https://api.rabbitmail.cc/v0/inboxes/jane@mail.example.com/messages/send \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: campaign-42-lead-18-step-2" \
@@ -121,14 +121,14 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 ### Read replies
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/threads/THREAD_ID \
+curl -sS https://api.rabbitmail.cc/v0/threads/THREAD_ID \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
 List threads for one inbox:
 
 ```bash
-curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/inboxes/jane@mail.example.com/threads" \
+curl -sS "https://api.rabbitmail.cc/v0/inboxes/jane@mail.example.com/threads" \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -136,7 +136,7 @@ List threads from several inboxes merged into one list, newest activity first (c
 an address outside the key's scope returns 404). Each thread carries `last_direction` (`inbound` or `outbound`):
 
 ```bash
-curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/threads?inbox_ids=jane@mail.example.com,sam@mail.example.com&limit=50" \
+curl -sS "https://api.rabbitmail.cc/v0/threads?inbox_ids=jane@mail.example.com,sam@mail.example.com&limit=50" \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -145,7 +145,7 @@ curl -sS "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com
 Replies also arrive as `message.received` if a webhook is registered:
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/webhooks \
+curl -sS https://api.rabbitmail.cc/v0/webhooks \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"url":"https://your-app.example/hooks/rabbitmail","event_types":["message.received","message.bounced","message.complained"]}'
@@ -156,7 +156,7 @@ The webhook URL must be HTTPS.
 ### Reputation
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/v0/domains/DOMAIN_ID/reputation \
+curl -sS https://api.rabbitmail.cc/v0/domains/DOMAIN_ID/reputation \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
@@ -284,7 +284,7 @@ Point an MCP client at:
 {
   "mcpServers": {
     "rabbitmail": {
-      "url": "https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp",
+      "url": "https://api.rabbitmail.cc/mcp",
       "headers": {
         "Authorization": "Bearer rm_..."
       }
@@ -296,7 +296,7 @@ Point an MCP client at:
 ### Initialize
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp \
+curl -sS https://api.rabbitmail.cc/mcp \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -312,7 +312,7 @@ Accepted protocol versions: `2025-06-18`, `2025-03-26`, `2024-11-05`. An unknown
 ### List tools
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp \
+curl -sS https://api.rabbitmail.cc/mcp \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
@@ -327,7 +327,7 @@ Path arguments (`inbox_id`, `domain_id`, `thread_id`, `message_id`) fill the URL
 `idempotency_key` is not sent as a body field. The server copies it to the `Idempotency-Key` header of the underlying REST call.
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/mcp \
+curl -sS https://api.rabbitmail.cc/mcp \
   -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -430,10 +430,10 @@ Out of the box the `enterprise` plan allows 40,000 emails a day, 10 emails a sec
 The platform operator changes them in the console under **Configuration**, or with the admin token (this is not available to organization API keys):
 
 ```bash
-curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/admin/limits \
+curl -sS https://api.rabbitmail.cc/admin/limits \
   -H "Authorization: Bearer $RM_ADMIN_TOKEN"
 
-curl -sS -X PATCH https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/admin/limits \
+curl -sS -X PATCH https://api.rabbitmail.cc/admin/limits \
   -H "Authorization: Bearer $RM_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"plans":{"enterprise":{"dailySend":40000,"sendPerSecond":10,"domains":100,"inboxesPerDomain":50}}}'
