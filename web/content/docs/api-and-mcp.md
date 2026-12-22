@@ -174,7 +174,7 @@ Any JSON object up to 16 KB. It is stored exactly as you send it. RabbitMail rea
 
 | Field | Keys accepted | Used for |
 |---|---|---|
-| source | `source_id`, `site_id`, `website_id`, `site`, `website`, `domain`, `source_url`, `website_url` | The pod. URLs and domains are reduced to the hostname without `www.`. A bare `source` is ignored, because it is usually an ad source. |
+| source | `source_id`, `customer_website`, `site_id`, `website_id`, `site`, `website`, `domain`, `source_url`, `website_url` | The pod. URLs and domains are reduced to the hostname without `www.`. A bare `source` is ignored, because it is usually an ad source. |
 | source name | `source_name`, `site_name`, `brand` | The pod's name when the pod is created |
 | campaign | `campaign_id`, `campaign` | `campaign_id` on threads and messages |
 | lead | `lead_email`, `contact_email`, `email`, `lead_name`, `name` | `lead_email` on threads and messages |
@@ -191,23 +191,24 @@ When metadata has no source key, a new domain goes into the pod for its root dom
 | Call | Effect |
 |---|---|
 | `POST /v0/domains` and `/v0/domains/bulk` with `metadata` | The domain and its inboxes go into the pod. The metadata is saved on the domain. |
-| `POST .../messages/send`, `.../reply`, `.../forward` with `metadata` | The metadata is saved on the message and merged into the thread. If the inbox has no pod yet, its source key puts the inbox's domain into that pod. |
+| `POST .../messages/send`, `.../reply`, `.../forward` with `metadata` | The metadata is saved on the message and merged into the thread. Its source key puts the thread and its messages into that source's pod, even if the inbox is in another pod. If the inbox has no pod yet, its domain joins that pod too. |
 | Inbound replies | Inherit their thread's metadata, pod, campaign and lead. |
 
 Every pod, domain, inbox, thread and message response includes `metadata`. Threads and messages also include `campaign_id` and `lead_email`. Webhook payloads include `pod_id` at the top level, and the message, thread and bounce/delivery objects include `pod_id`, `campaign_id`, `lead_email` and `metadata`.
 
-**A domain belongs to one pod.** Metadata that names a different source for a domain or inbox already in a pod is refused with `409 pod_conflict`. Move the domain explicitly instead (below).
+**Pods are per thread.** One sending domain can serve several websites: each thread goes into the pod of the source in its metadata, and a send is never refused because of the inbox's pod. A domain itself still belongs to one pod. Domain metadata that names a different source for a domain already in a pod is refused with `409 pod_conflict`. Move the domain explicitly instead (below).
 
 ### Endpoints
 
 | Endpoint | What it does |
 |---|---|
-| `GET /v0/pods` | Pods with `source_id`, `metadata`, `domain_count` and `inbox_count` |
+| `GET /v0/pods` | Pods with `source_id`, `metadata`, `domain_count`, `inbox_count` and `thread_count` |
 | `POST /v0/pods/resolve` `{metadata, domain?}` | Finds or creates the pod for this metadata (`201` new, `200` existing) |
 | `PATCH /v0/pods/{id}` `{name?, metadata?, mode?}` | Renames the pod or updates its metadata |
 | `POST /v0/pods/auto-assign` | Puts every domain without a pod into a pod named after its root domain. Safe to repeat. |
+| `POST /v0/pods/regroup` | Moves every existing thread, with its messages, into the pod for the source key in its metadata (`customer_website`, `source_id`, ...). Creates pods as needed. Safe to repeat. |
 | `PATCH /v0/domains/{id}` `{metadata, mode?, move?}` | Updates the domain's metadata. A source key assigns the pod. `move: true` allows moving it out of another pod. |
-| `POST /v0/domains/{id}/move` `{pod_id}` or `{metadata}` | Moves the domain, its inboxes, threads, messages and events into a pod. `pod_id: null` takes it out of every pod. |
+| `POST /v0/domains/{id}/move` `{pod_id}` or `{metadata}` | Moves the domain, its inboxes, threads, messages and events into a pod. Threads placed in another pod by their metadata stay there. `pod_id: null` takes it out of every pod. |
 | `PATCH /v0/inboxes/{inbox}`, `/v0/threads/{id}`, `/v0/inboxes/{inbox}/messages/{id}` | Accept `metadata` and `mode` |
 | `POST /v0/metadata/sync` | Bulk update from your system (below) |
 
@@ -399,6 +400,7 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `create_pod` | `POST /v0/pods` |
 | `list_pods` | `GET /v0/pods` |
 | `get_pod` | `GET /v0/pods/{pod_id}` |
+| `regroup_pods` | `POST /v0/pods/regroup` |
 | `update_pod` | `PATCH /v0/pods/{pod_id}` |
 | `auto_assign_pods` | `POST /v0/pods/auto-assign` |
 | `update_domain_metadata` | `PATCH /v0/domains/{domain_id}` |

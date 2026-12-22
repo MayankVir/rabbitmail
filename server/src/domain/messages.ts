@@ -16,6 +16,7 @@ import {
   metadataMode,
   metadataSchema,
   podForSend,
+  setThreadsPod,
   updateRowMetadata,
   type Metadata,
   type MetadataFilters,
@@ -546,10 +547,14 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   }
 
   await checkSendPolicy(s, s.db, a, inbox, recipients);
-  // A source key in the metadata may put a pod-less inbox (and its domain) into a pod; 409 if it is in another.
-  const podId = out.metadata ? await podForSend(s, a, inbox, out.metadata) : inbox.pod_id;
-
   const parent = out.parent;
+  // Pods are per thread: a source key in the metadata picks the thread's pod (never a conflict);
+  // otherwise a reply stays in its thread's pod and a new thread takes the inbox's.
+  const parentThread = parent?.thread_id
+    ? await s.db.one<{ pod_id: string | null }>("SELECT pod_id FROM threads WHERE id = $1::uuid", [parent.thread_id])
+    : null;
+  const podId = await podForSend(s, a, inbox, out.metadata ?? {}, parentThread ? parentThread.pod_id : undefined);
+
   const references = parent
     ? uniqueRefs([...parent.references_ids, ...(parent.alt_message_id && parent.alt_message_id !== parent.rfc_message_id ? [parent.alt_message_id] : []), parent.rfc_message_id])
     : [];
@@ -606,6 +611,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
         [tId, meta, derived.campaign_id, derived.lead_email],
       );
     }
+    if (parentThread && parentThread.pod_id !== podId) await setThreadsPod(db, [tId], podId);
     await db.exec(
       `INSERT INTO messages (id, org_id, pod_id, inbox_id, thread_id, direction, rfc_message_id, alt_message_id, from_addr,
          to_addrs, cc_addrs, bcc_addrs, reply_to, subject, preview, labels, in_reply_to, references_ids, headers, size_bytes,

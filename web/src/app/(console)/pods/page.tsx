@@ -144,6 +144,7 @@ export default function PodsPage() {
                 <TableHead>Source</TableHead>
                 <TableHead className="text-right">Domains</TableHead>
                 <TableHead className="text-right">Inboxes</TableHead>
+                <TableHead className="text-right">Threads</TableHead>
                 <TableHead>Updated</TableHead>
                 <TableHead className="w-40" />
               </TableRow>
@@ -167,6 +168,7 @@ export default function PodsPage() {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{p.domain_count ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{p.inbox_count ?? "—"}</TableCell>
+                    <TableCell className="text-right tabular-nums">{p.thread_count ?? "—"}</TableCell>
                     <TableCell className="text-muted-foreground">{timeAgo(p.updated_at ?? p.created_at)}</TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
@@ -195,7 +197,7 @@ export default function PodsPage() {
                   expanded ? (
                     <TableRow key={`${p.pod_id}-meta`} className="hover:bg-transparent">
                       <TableCell />
-                      <TableCell colSpan={6} className="space-y-2 pb-4">
+                      <TableCell colSpan={7} className="space-y-2 pb-4">
                         <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           Pod ID <Mono>{p.pod_id}</Mono>
                           <CopyButton value={p.pod_id} label="Copy pod ID" />

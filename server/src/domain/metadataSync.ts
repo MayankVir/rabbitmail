@@ -10,7 +10,7 @@ import { isUuid } from "../lib/ids";
 import { parse, z } from "../lib/validate";
 import { findInbox } from "./inboxes";
 import { findThread } from "./threads";
-import { assignDomainPod, metadataMode, metadataSchema, normalizeSource, updateRowMetadata } from "./metadata";
+import { assignDomainPod, metadataMode, metadataSchema, normalizeSource, podThreadFromMetadata, updateRowMetadata } from "./metadata";
 
 const MAX_ITEMS = 500;
 const MAX_THREADS_PER_LEAD = 1000;
@@ -70,8 +70,9 @@ async function syncOne(s: Services, a: Auth, it: ItemInput): Promise<Record<stri
     case "thread": {
       if (!it.id) throw badRequest("thread items need id");
       const t = await findThread(s, a, it.id);
-      await updateRowMetadata(s.db, "threads", t.id, it.metadata, mode);
-      return { thread_id: t.id };
+      const row = await updateRowMetadata(s.db, "threads", t.id, it.metadata, mode);
+      const podId = await podThreadFromMetadata(s, a, t, (row as any).metadata);
+      return { thread_id: t.id, pod_id: podId };
     }
     case "message": {
       const key = it.id ?? it.rfc_message_id;
@@ -92,11 +93,14 @@ async function syncOne(s: Services, a: Auth, it: ItemInput): Promise<Record<stri
       const email = it.lead_email?.toLowerCase();
       if (!email) throw badRequest("lead items need lead_email");
       const f = scopeFilter(a, "t", 2);
-      const threads = await s.db.query<{ id: string }>(
-        `SELECT t.id FROM threads t WHERE t.lead_email = $1 AND ${f.sql} ORDER BY t.last_message_at DESC LIMIT ${MAX_THREADS_PER_LEAD}`,
+      const threads = await s.db.query<{ id: string; pod_id: string | null }>(
+        `SELECT t.id, t.pod_id FROM threads t WHERE t.lead_email = $1 AND ${f.sql} ORDER BY t.last_message_at DESC LIMIT ${MAX_THREADS_PER_LEAD}`,
         [email, ...f.params],
       );
-      for (const t of threads) await updateRowMetadata(s.db, "threads", t.id, it.metadata, mode);
+      for (const t of threads) {
+        const row = await updateRowMetadata(s.db, "threads", t.id, it.metadata, mode);
+        await podThreadFromMetadata(s, a, t, (row as any).metadata);
+      }
       return { lead_email: email, threads: threads.length };
     }
   }

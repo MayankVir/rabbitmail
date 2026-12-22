@@ -156,11 +156,13 @@ export async function processInbound(s: Services, env: InboundEnvelope) {
       let threadId = parent?.thread_id;
       // A reply inherits its thread's metadata (pod, campaign, lead), so webhooks carry it.
       const tmeta = threadId
-        ? await db.one<{ metadata: Record<string, unknown>; campaign_id: string | null; lead_email: string | null }>(
-            "SELECT metadata, campaign_id, lead_email FROM threads WHERE id = $1::uuid",
+        ? await db.one<{ metadata: Record<string, unknown>; campaign_id: string | null; lead_email: string | null; pod_id: string | null }>(
+            "SELECT metadata, campaign_id, lead_email, pod_id FROM threads WHERE id = $1::uuid",
             [threadId],
           )
         : null;
+      // Pods are per thread (metadata can put a thread in another pod than its inbox).
+      const podId = tmeta ? tmeta.pod_id : inbox.pod_id;
       if (!threadId) {
         threadId = (await db.one<{ id: string }>(
           "INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at, lead_email) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6) RETURNING id",
@@ -176,7 +178,7 @@ export async function processInbound(s: Services, env: InboundEnvelope) {
            to_tsvector('simple', $23), $24::timestamptz, $25::timestamptz, $26::jsonb, $27, $28)
          ON CONFLICT (inbox_id, rfc_message_id) DO NOTHING`,
         [
-          id, inbox.org_id, inbox.pod_id, inbox.id, threadId, rfcId, env.sesMessageId, from, addresses(p.to), addresses(p.cc),
+          id, inbox.org_id, podId, inbox.id, threadId, rfcId, env.sesMessageId, from, addresses(p.to), addresses(p.cc),
           addresses(p.replyTo), p.subject ?? null, makePreview(body.extracted_text), labels, p.inReplyTo ?? null, refs, headerMap(p),
           raw.length, env.rawKey, bodyKey, atts.length > 0, authResults, `${p.subject ?? ""} ${from} ${text}`.slice(0, 100_000),
           p.date ?? now, now, tmeta?.metadata ?? {}, tmeta?.campaign_id ?? null, tmeta?.lead_email ?? from.toLowerCase(),
@@ -198,7 +200,7 @@ export async function processInbound(s: Services, env: InboundEnvelope) {
       const thread = await db.one("SELECT t.*, $2::text AS inbox_address FROM threads t WHERE t.id = $1::uuid", [threadId, inbox.address]);
       const inline = Buffer.byteLength(bodyJson) <= s.config.inlineBodyLimitBytes;
       const message = { ...serializeMessage(msg, { body: inline ? body : null, attachments: attRows }), ...(inline ? {} : { body_omitted: true }) };
-      const common = { org_id: inbox.org_id, pod_id: inbox.pod_id, inbox_id: inbox.id, message_id: id };
+      const common = { org_id: inbox.org_id, pod_id: podId, inbox_id: inbox.id, message_id: id };
       if (spam) {
         await emit({ ...common, event_type: "message.received.spam", deliver: false, data: { message_id: id } });
       } else {

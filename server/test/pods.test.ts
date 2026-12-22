@@ -165,10 +165,58 @@ describe("metadata on mail", () => {
     expect((await h.call("GET", `/v0/messages?pod_id=${sent.body.pod_id}`, { key })).body.count).toBe(2);
     expect((await h.call("GET", "/v0/threads?metadata.source_id=jenna", { key })).body.count).toBe(1);
 
-    // A send naming a different source from an inbox already in a pod is refused.
-    const clash = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "b@client.test", subject: "x", text: "x", metadata: { source_id: "morgan" } } });
-    expect(clash.status).toBe(409);
-    expect(clash.body.code).toBe("pod_conflict");
+    // Pods are per thread: a send naming another source from the same inbox goes to that source's pod.
+    const other = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "b@client.test", subject: "x", text: "x", metadata: { customer_website: "https://www.morgan.example/" } } });
+    expect(other.status).toBe(200);
+    expect(other.body.pod_id).toBeTruthy();
+    expect(other.body.pod_id).not.toBe(sent.body.pod_id);
+    expect((await h.call("GET", `/v0/inboxes/${inbox}`, { key })).body.pod_id).toBe(sent.body.pod_id);
+    const morgan = (await h.call("GET", `/v0/pods/${other.body.pod_id}`, { key })).body;
+    expect(morgan).toMatchObject({ source_id: "morgan.example", domain_count: 0, thread_count: 1 });
+
+    // A reply in that thread, and the lead's answer, stay in the thread's pod.
+    const otherMsg = (await h.call("GET", `/v0/inboxes/${inbox}/messages/${other.body.message_id}`, { key })).body;
+    await h.inbound(await h.composeInbound({ from: "b@client.test", to: [inbox], subject: "Re: x", text: "ok", inReplyTo: otherMsg.rfc_message_id }), [inbox]);
+    const follow = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "b@client.test", thread_id: other.body.thread_id, text: "great" } });
+    expect(follow.body.pod_id).toBe(other.body.pod_id);
+    const t = (await h.call("GET", `/v0/threads/${other.body.thread_id}`, { key })).body;
+    expect(t.pod_id).toBe(other.body.pod_id);
+    expect(t.messages.map((m: any) => m.pod_id)).toEqual([other.body.pod_id, other.body.pod_id, other.body.pod_id]);
+
+    // Moving the domain moves its own mail, not threads placed in another pod by metadata.
+    const domainId = (await h.call("GET", "/v0/domains", { key })).body.domains[0].domain_id;
+    const moved = await h.call("POST", `/v0/domains/${domainId}/move`, { key, body: { pod_id: null } });
+    expect(moved.status).toBe(200);
+    expect((await h.call("GET", `/v0/threads/${sent.body.thread_id}`, { key })).body.pod_id).toBeNull();
+    expect((await h.call("GET", `/v0/threads/${other.body.thread_id}`, { key })).body.pod_id).toBe(other.body.pod_id);
+  });
+
+  it("regroups existing threads by customer_website, across a shared sending domain", async () => {
+    const { key, inbox } = await setup();
+    const sends = [];
+    for (const site of ["mices.lol", "toughtongueai.com", "mices.lol"]) {
+      sends.push((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: `lead@${site}`, subject: "Hi", text: "Hello" } })).body);
+    }
+    // Metadata pushed later, as an old integration would have it, without a pod.
+    await h.call("POST", "/v0/pods/auto-assign", { key });
+    const domainPod = (await h.call("GET", `/v0/inboxes/${inbox}`, { key })).body.pod_id;
+    for (const [i, site] of ["mices.lol", "toughtongueai.com", "mices.lol"].entries()) {
+      await h.s.db.exec("UPDATE threads SET metadata = $2::jsonb WHERE id = $1::uuid", [sends[i].thread_id, { customer_website: `https://${site}`, domain: "mail.jenna.example" }]);
+    }
+    const r = await h.call("POST", "/v0/pods/regroup", { key });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ threads_with_source: 3, moved_threads: 3, moved_messages: 3 });
+    expect(r.body.pods.map((p: any) => [p.source_id, p.threads])).toEqual([["mices.lol", 2], ["toughtongueai.com", 1]]);
+    const mices = r.body.pods[0].pod_id;
+    expect((await h.call("GET", `/v0/threads?pod_id=${mices}`, { key })).body.count).toBe(2);
+    expect((await h.call("GET", `/v0/messages?pod_id=${mices}`, { key })).body.count).toBe(2);
+    expect((await h.call("GET", `/v0/inboxes/${inbox}`, { key })).body.pod_id).toBe(domainPod);
+    expect((await h.call("POST", "/v0/pods/regroup", { key })).body.moved_threads).toBe(0);
+
+    // Thread metadata sync moves a thread too.
+    const sync = await h.call("POST", "/v0/metadata/sync", { key, body: { items: [{ type: "thread", id: sends[1].thread_id, metadata: { customer_website: "mices.lol" } }] } });
+    expect(sync.body.results[0].pod_id).toBe(mices);
+    expect((await h.call("GET", `/v0/threads/${sends[1].thread_id}`, { key })).body.messages[0].pod_id).toBe(mices);
   });
 
   it("bulk sync updates records by whatever id the caller knows", async () => {

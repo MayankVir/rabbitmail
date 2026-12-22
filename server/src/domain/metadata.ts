@@ -41,7 +41,8 @@ const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, "");
 // Flattened, normalized key → field. "source.id" flattens to "sourceid", "lead.email" to "leademail".
 const ALIASES: Record<keyof MetadataKeys, string[]> = {
   // A bare "source" is left out on purpose: it is usually a utm/ad source, not a website.
-  sourceId: ["sourceid", "siteid", "websiteid", "sourcekey", "site", "website", "sourcedomain", "sitedomain", "websitedomain", "domain", "rootdomain"],
+  // customer_website first after source_id: a sender's own "domain" key is often the shared sending domain.
+  sourceId: ["sourceid", "customerwebsite", "customersite", "customerdomain", "siteid", "websiteid", "sourcekey", "site", "website", "sourcedomain", "sitedomain", "websitedomain", "domain", "rootdomain"],
   sourceName: ["sourcename", "sitename", "websitename", "brand", "brandname"],
   sourceUrl: ["sourceurl", "siteurl", "websiteurl", "url"],
   campaignId: ["campaignid", "campaignkey", "campaign", "campaignslug"],
@@ -187,6 +188,7 @@ export async function resolvePodFromMetadata(s: Services, db: Db, a: Auth, meta:
  */
 export async function moveDomainToPod(db: Db, domain: { id: string; name: string }, podId: string | null) {
   return db.tx(async (t) => {
+    const old = (await t.one<{ pod_id: string | null }>("SELECT pod_id FROM domains WHERE id = $1::uuid", [domain.id]))?.pod_id ?? null;
     await t.exec("UPDATE domains SET pod_id = $2::uuid WHERE id = $1::uuid", [domain.id, podId]);
     const inboxes = await t.query<{ id: string }>(
       "UPDATE inboxes SET pod_id = $3::uuid, updated_at = now() WHERE domain_id = $1::uuid OR split_part(address, '@', 2) = $2 RETURNING id",
@@ -194,10 +196,13 @@ export async function moveDomainToPod(db: Db, domain: { id: string; name: string
     );
     const ids = inboxes.map((r) => r.id);
     if (!ids.length) return { inboxes: 0, threads: 0, messages: 0 };
-    const threads = await t.exec("UPDATE threads SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[])", [ids, podId]);
-    const messages = await t.exec("UPDATE messages SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[])", [ids, podId]);
-    await t.exec("UPDATE drafts SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[])", [ids, podId]);
-    await t.exec("UPDATE events SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[])", [ids, podId]);
+    // Threads placed in their own pod by metadata (a shared sending domain) stay where they are;
+    // only mail that followed the domain's old pod moves with it.
+    const same = "pod_id IS NOT DISTINCT FROM $3::uuid";
+    const threads = await t.exec(`UPDATE threads SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[]) AND ${same}`, [ids, podId, old]);
+    const messages = await t.exec(`UPDATE messages SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[]) AND ${same}`, [ids, podId, old]);
+    await t.exec(`UPDATE drafts SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[]) AND ${same}`, [ids, podId, old]);
+    await t.exec(`UPDATE events SET pod_id = $2::uuid WHERE inbox_id = ANY($1::uuid[]) AND ${same}`, [ids, podId, old]);
     return { inboxes: ids.length, threads, messages };
   });
 }
@@ -242,28 +247,101 @@ export async function autoAssignPods(s: Services, a: Auth) {
 }
 
 /**
- * Inbox on the shared domain (no domain row) or a domain with no pod: send-time metadata
- * decides its pod. Returns the inbox's pod id after any assignment.
+ * The pod for a send. Pods are per thread: a source key in the send's metadata (source_id,
+ * customer_website, ...) puts the thread and its messages in that source's pod, even when the
+ * inbox or its domain is in another pod, so sending domains can be shared by several pods and a
+ * send is never refused for it. An inbox with no pod yet (and its domain) joins the pod too.
+ * Without a source key the thread keeps its pod, else the inbox's.
  */
 export async function podForSend(
   s: Services,
   a: Auth,
   inbox: { id: string; address: string; pod_id: string | null; domain_id: string | null },
   meta: Metadata,
+  threadPodId?: string | null,
 ): Promise<string | null> {
-  const keys = extractKeys(meta);
-  if (!keys.sourceId) return inbox.pod_id;
-  const domain = inbox.domain_id
-    ? await s.db.one<DomainLite>("SELECT id, name, org_id, pod_id FROM domains WHERE id = $1::uuid", [inbox.domain_id])
-    : null;
+  const fallback = threadPodId !== undefined ? threadPodId : inbox.pod_id;
+  if (!extractKeys(meta).sourceId) return fallback;
   const pod = (await resolvePodFromMetadata(s, s.db, a, meta))!;
-  if (inbox.pod_id === pod.id) return pod.id;
-  if (inbox.pod_id) {
-    throw conflict("pod_conflict", `${inbox.address} belongs to another pod than source "${keys.sourceId}". Move its domain first.`);
+  if (!inbox.pod_id) {
+    const domain = inbox.domain_id
+      ? await s.db.one<DomainLite>("SELECT id, name, org_id, pod_id FROM domains WHERE id = $1::uuid", [inbox.domain_id])
+      : null;
+    if (domain && !domain.pod_id) await moveDomainToPod(s.db, domain, pod.id);
+    else await s.db.exec("UPDATE inboxes SET pod_id = $2::uuid, updated_at = now() WHERE id = $1::uuid", [inbox.id, pod.id]);
   }
-  if (domain) await moveDomainToPod(s.db, domain, pod.id);
-  else await s.db.exec("UPDATE inboxes SET pod_id = $2::uuid, updated_at = now() WHERE id = $1::uuid", [inbox.id, pod.id]);
   return pod.id;
+}
+
+/** Put threads (with their messages, and their messages' events) in a pod. */
+export async function setThreadsPod(db: Db, threadIds: string[], podId: string | null) {
+  if (!threadIds.length) return { threads: 0, messages: 0 };
+  const threads = await db.exec(
+    "UPDATE threads SET pod_id = $2::uuid WHERE id = ANY($1::uuid[]) AND pod_id IS DISTINCT FROM $2::uuid",
+    [threadIds, podId],
+  );
+  const msgs = await db.query<{ id: string }>(
+    "UPDATE messages SET pod_id = $2::uuid WHERE thread_id = ANY($1::uuid[]) AND pod_id IS DISTINCT FROM $2::uuid RETURNING id",
+    [threadIds, podId],
+  );
+  if (msgs.length) {
+    await db.exec("UPDATE events SET pod_id = $2::uuid WHERE message_id = ANY($1::uuid[])", [msgs.map((m) => m.id), podId]);
+  }
+  return { threads, messages: msgs.length };
+}
+
+/** After a thread's metadata changed: a source key in it moves the thread (and its mail) to that pod. */
+export async function podThreadFromMetadata(s: Services, a: Auth, thread: { id: string; pod_id: string | null }, meta: Metadata) {
+  if (!extractKeys(meta).sourceId) return thread.pod_id;
+  const pod = (await resolvePodFromMetadata(s, s.db, a, meta))!;
+  if (pod.id !== thread.pod_id) await setThreadsPod(s.db, [thread.id], pod.id);
+  return pod.id;
+}
+
+/**
+ * Regroup existing threads by the source key in their metadata (source_id, customer_website, ...):
+ * one pod per source, created if new. Threads without a source key are left where they are.
+ * Safe to re-run.
+ */
+export async function regroupThreadPods(s: Services, a: Auth) {
+  const f = a.podId ? " AND pod_id = $2::uuid" : "";
+  const rows = await s.db.query<{ id: string; pod_id: string | null; metadata: Metadata }>(
+    `SELECT id, pod_id, metadata FROM threads WHERE org_id = $1::uuid AND metadata <> '{}'::jsonb${f}`,
+    a.podId ? [a.orgId, a.podId] : [a.orgId],
+  );
+  const bySource = new Map<string, { meta: Metadata; ids: string[]; pods: Set<string | null> }>();
+  for (const r of rows) {
+    const src = extractKeys(r.metadata).sourceId;
+    if (!src) continue;
+    const g = bySource.get(src) ?? { meta: r.metadata, ids: [], pods: new Set() };
+    g.ids.push(r.id);
+    g.pods.add(r.pod_id);
+    bySource.set(src, g);
+  }
+  const pods: { pod_id: string; name: string | null; source_id: string; threads: number; moved_threads: number; moved_messages: number }[] = [];
+  let movedThreads = 0;
+  let movedMessages = 0;
+  for (const [src, g] of bySource) {
+    const pod = (await resolvePodFromMetadata(s, s.db, a, g.meta))!;
+    let threads = 0;
+    let messages = 0;
+    for (let i = 0; i < g.ids.length; i += 1000) {
+      const r = await setThreadsPod(s.db, g.ids.slice(i, i + 1000), pod.id);
+      threads += r.threads;
+      messages += r.messages;
+    }
+    movedThreads += threads;
+    movedMessages += messages;
+    pods.push({ pod_id: pod.id, name: pod.name, source_id: src, threads: g.ids.length, moved_threads: threads, moved_messages: messages });
+  }
+  pods.sort((x, y) => y.threads - x.threads);
+  return {
+    threads_scanned: rows.length,
+    threads_with_source: [...bySource.values()].reduce((n, g) => n + g.ids.length, 0),
+    moved_threads: movedThreads,
+    moved_messages: movedMessages,
+    pods,
+  };
 }
 
 /* ------------------------------------------------------------------ */

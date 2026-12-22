@@ -18,7 +18,7 @@ Auth:  Authorization: Bearer rm_...
 
 | Meaning | Send it as | What RabbitMail does with it |
 |---|---|---|
-| **Lead source / website** (required for pods) | `source_id` | Picks the **pod**. The same source always gets the same pod, and the pod is created the first time it is seen. |
+| **Lead source / website** (required for pods) | `source_id` or `customer_website` | Picks the thread's **pod**. The same source always gets the same pod, and the pod is created the first time it is seen. |
 | Source name | `source_name` | The pod's display name |
 | Campaign | `campaign_id` | Stored on threads and messages, and filterable |
 | Lead | `lead_email`, `lead_name` | `lead_email` is stored on threads and messages, and filterable |
@@ -45,7 +45,8 @@ Recommended shape:
 ```
 
 ### Rules
-- **A domain belongs to exactly one pod.** Metadata that names a different `source_id` for a domain, or for an inbox on that domain, that is already in a pod fails with `409 pod_conflict`. Move the domain explicitly with `move_domain`, or pass `move: true`.
+- **Pods are per thread.** A sending domain can be shared by several websites. Each thread, with its messages and replies, goes into the pod of the `source_id` / `customer_website` in its metadata, even if the inbox is in another pod. Sends are never refused for this.
+- A domain itself belongs to one pod. Domain metadata that names a different `source_id` for a domain already in a pod fails with `409 pod_conflict`. Move the domain explicitly with `move_domain`, or pass `move: true`.
 - Updates **merge** by default: new keys are added, existing keys are overwritten, and a key set to `null` is removed. Pass `mode: "replace"` to overwrite the whole object.
 - If metadata has no source key, a new domain goes into the pod for its **root domain**: `amber.myselfjenna.me` goes into `myselfjenna.me`.
 
@@ -62,7 +63,7 @@ Add `metadata` to these calls:
 | Send the first email or a follow-up | `send_message` (pass `thread_id` for a follow-up) | `POST /v0/inboxes/{inbox}/messages/send` |
 | Reply | `reply_to_message` | `POST /v0/inboxes/{inbox}/messages/{id}/reply` |
 
-- The domain and all its inboxes go into the source's pod.
+- The thread and its messages go into the source's pod. If the inbox has no pod yet, its domain and inboxes join that pod too.
 - Message metadata is saved on the message and **merged into the thread**. Send `source_id`, `campaign_id` and `lead_email` on the first email, and later sends in that thread don't need to repeat them.
 - **Incoming replies inherit the thread's metadata.** Your `message.received` webhook carries your `campaign_id`, `lead_email` and `metadata`.
 
@@ -101,7 +102,7 @@ Your existing domains are currently grouped by root domain into two pods, `mysel
 |---|---|---|
 | `domain` | `domain` (name) or `id` | Sets the domain's metadata. A `source_id` moves the domain, with its inboxes and mail, into that source's pod. |
 | `inbox` | `address` or `id` | Sets the inbox's metadata |
-| `thread` | `id` | Sets the thread's metadata. `campaign_id` and `lead_email` are re-read from it. |
+| `thread` | `id` | Sets the thread's metadata. `campaign_id` and `lead_email` are re-read from it, and a `source_id` / `customer_website` moves the thread and its messages into that pod. |
 | `message` | `rfc_message_id` or `id` | Sets one message's metadata |
 | `lead` | `lead_email` | Updates **every thread** with that lead, up to 1,000 |
 | `pod` | `source_id` or `id` | Sets the pod's metadata |
@@ -147,12 +148,13 @@ To get the list of domains to map, call `list_domains` (`limit` up to 500) or `l
 | Tool | REST | Use |
 |---|---|---|
 | `resolve_pod` `{metadata}` | `POST /v0/pods/resolve` | Find or create the pod for a source. Safe to repeat. |
-| `list_pods` | `GET /v0/pods` | Every pod with `source_id`, `metadata`, `domain_count`, `inbox_count` |
+| `list_pods` | `GET /v0/pods` | Every pod with `source_id`, `metadata`, `domain_count`, `inbox_count`, `thread_count` |
 | `get_pod` `{pod_id}` | `GET /v0/pods/{id}` | One pod |
 | `update_pod` `{pod_id, name?, metadata?, mode?}` | `PATCH /v0/pods/{id}` | Rename a pod or update its metadata |
 | `update_domain_metadata` `{domain_id, metadata, mode?, move?}` | `PATCH /v0/domains/{id}` | Domain metadata. A `source_id` assigns the pod. |
 | `move_domain` `{domain_id, pod_id \| metadata}` | `POST /v0/domains/{id}/move` | Move a domain with all its mail into a pod. `pod_id: null` takes it out of every pod. |
 | `auto_assign_pods` | `POST /v0/pods/auto-assign` | Put domains that have no pod into root-domain pods |
+| `regroup_pods` | `POST /v0/pods/regroup` | Move every existing thread, with its messages, into the pod for the `customer_website` / `source_id` in its metadata. Safe to repeat. |
 
 **Don't delete a pod to regroup.** Deleting a pod deletes its domains and mail. Use `move_domain` instead.
 
@@ -196,7 +198,7 @@ Every webhook payload has a top-level `pod_id`. The `message`, `thread`, `bounce
 
 | Code | When | What to do |
 |---|---|---|
-| `409 pod_conflict` | Metadata names a different source for a domain or inbox already in a pod | Use `move_domain`, or `"move": true` on a domain item |
+| `409 pod_conflict` | Domain metadata names a different source for a domain already in a pod (sends never fail this way) | Use `move_domain`, or `"move": true` on a domain item |
 | `400` | Metadata over 16 KB, not an object, or `resolve_pod` without a source key | Fix the request |
 | `404 not_found` | The record isn't in your account | Check the id, address or domain |
 

@@ -15,7 +15,7 @@ import {
   type ListQuery,
   type MessageRow,
 } from "./messages";
-import { appendMetadataFilters, metadataMode, metadataSchema, updateRowMetadata, type MetadataFilters } from "./metadata";
+import { appendMetadataFilters, metadataMode, metadataSchema, podThreadFromMetadata, updateRowMetadata, type MetadataFilters } from "./metadata";
 
 export function serializeThread(t: any) {
   return {
@@ -200,7 +200,11 @@ export async function updateThread(s: Services, a: Auth, threadId: string, body:
   const input = parse(UpdateThread, body);
   const ids = await s.db.query<{ id: string }>("SELECT id FROM messages WHERE thread_id = $1::uuid", [t.id]);
   await setLabels(s, ids.map((r) => r.id), input.add_labels ?? [], input.remove_labels ?? []);
-  if (input.metadata) await updateRowMetadata(s.db, "threads", t.id, input.metadata, input.mode);
+  if (input.metadata) {
+    const row = await updateRowMetadata(s.db, "threads", t.id, input.metadata, input.mode);
+    // A source key (source_id, customer_website, ...) moves the thread and its mail to that pod.
+    if (row) await podThreadFromMetadata(s, a, t, (row as any).metadata);
+  }
   return serializeThread(await findThread(s, a, threadId, inboxKey));
 }
 

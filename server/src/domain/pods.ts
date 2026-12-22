@@ -7,6 +7,7 @@ import { clientId, parse, z } from "../lib/validate";
 import { deleteDomainRow } from "./domains";
 import {
   autoAssignPods,
+  regroupThreadPods,
   metadataMode,
   metadataSchema,
   normalizeSource,
@@ -20,7 +21,8 @@ const UpdatePod = z.object({ name: z.string().min(1).max(200).optional(), metada
 const ResolvePod = z.object({ metadata: metadataSchema, domain: z.string().max(253).optional() });
 
 const COUNTS = `(SELECT count(*)::int FROM domains d WHERE d.pod_id = p.id) AS domain_count,
-                (SELECT count(*)::int FROM inboxes i WHERE i.pod_id = p.id) AS inbox_count`;
+                (SELECT count(*)::int FROM inboxes i WHERE i.pod_id = p.id) AS inbox_count,
+                (SELECT count(*)::int FROM threads t WHERE t.pod_id = p.id) AS thread_count`;
 
 const serialize = (p: any) => ({
   pod_id: p.id,
@@ -29,7 +31,7 @@ const serialize = (p: any) => ({
   /** The normalized lead-source key the pod was created from (same as client_id). */
   source_id: p.client_id,
   metadata: p.metadata ?? {},
-  ...(p.domain_count !== undefined ? { domain_count: p.domain_count, inbox_count: p.inbox_count } : {}),
+  ...(p.domain_count !== undefined ? { domain_count: p.domain_count, inbox_count: p.inbox_count, thread_count: p.thread_count } : {}),
   suspended_at: p.suspended_at,
   created_at: p.created_at,
   updated_at: p.updated_at ?? p.created_at,
@@ -113,10 +115,22 @@ export async function autoAssign(s: Services, a: Auth) {
   return autoAssignPods(s, a);
 }
 
+/** Regroup existing threads into pods by the source key in their metadata (customer_website, source_id, ...). */
+export async function regroupThreads(s: Services, a: Auth) {
+  requireOrgKey(a);
+  return regroupThreadPods(s, a);
+}
+
 export async function deletePod(s: Services, a: Auth, podId: string) {
   requireOrgKey(a);
   await getPodRow(s, a, podId);
   const domains = await s.db.query("SELECT * FROM domains WHERE pod_id = $1::uuid", [podId]);
   for (const d of domains) await deleteDomainRow(s, d);
+  // Threads placed in this pod by metadata (on other pods' domains) go back to their inbox's pod.
+  await s.db.exec(
+    `UPDATE messages m SET pod_id = i.pod_id FROM inboxes i WHERE m.pod_id = $1::uuid AND i.id = m.inbox_id`,
+    [podId],
+  );
+  await s.db.exec(`UPDATE threads t SET pod_id = i.pod_id FROM inboxes i WHERE t.pod_id = $1::uuid AND i.id = t.inbox_id`, [podId]);
   await s.db.exec("DELETE FROM pods WHERE id = $1::uuid", [podId]);
 }

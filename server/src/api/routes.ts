@@ -6,7 +6,7 @@ import { listLimits, updateLimits } from "../domain/limits";
 import { getOrganization, createOrganization, suspendOrganization, unsuspendOrganization, updateOrganization } from "../domain/orgs";
 import { requireOrgKey } from "../domain/auth";
 import { createApiKey, deleteApiKey, listApiKeys, rotateApiKey } from "../domain/apiKeys";
-import { autoAssign, createPod, deletePod, getPod, listPods, resolvePod, updatePod } from "../domain/pods";
+import { autoAssign, createPod, deletePod, getPod, listPods, regroupThreads, resolvePod, updatePod } from "../domain/pods";
 import { metadataFiltersFromQuery } from "../domain/metadata";
 import { syncMetadata } from "../domain/metadataSync";
 import {
@@ -76,6 +76,7 @@ const MANAGER_ONLY: [string, string][] = [
   ["POST", "/v0/pods"],
   ["POST", "/v0/pods/resolve"],
   ["POST", "/v0/pods/auto-assign"],
+  ["POST", "/v0/pods/regroup"],
   ["PATCH", "/v0/pods/:pod"],
   ["DELETE", "/v0/pods/:pod"],
   ["POST", "/v0/pods/:pod/domains"],
@@ -254,6 +255,7 @@ export function buildRouter(): Router {
   r.post("/v0/pods", (c) => createPod(c.s, c.auth, c.json));
   r.post("/v0/pods/resolve", (c) => resolvePod(c.s, c.auth, c.json));
   r.post("/v0/pods/auto-assign", (c) => autoAssign(c.s, c.auth));
+  r.post("/v0/pods/regroup", (c) => regroupThreads(c.s, c.auth));
   r.get("/v0/pods/:pod", (c) => getPod(c.s, c.auth, c.params.pod));
   r.patch("/v0/pods/:pod", (c) => updatePod(c.s, c.auth, c.params.pod, c.json));
   r.delete("/v0/pods/:pod", (c) => deletePod(c.s, c.auth, c.params.pod));

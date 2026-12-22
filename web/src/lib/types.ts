@@ -238,6 +238,7 @@ export interface Pod {
   metadata?: Metadata;
   domain_count?: number;
   inbox_count?: number;
+  thread_count?: number;
   suspended_at: string | null;
   created_at: string;
   updated_at?: string;

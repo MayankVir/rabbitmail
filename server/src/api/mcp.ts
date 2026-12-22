@@ -34,8 +34,8 @@ const MODE: Json = {
   description: "merge (default): add or overwrite keys, a key set to null is removed. replace: the metadata becomes exactly what you send.",
 };
 const METADATA_HELP =
-  "Your own JSON (any shape, up to 16 KB). RabbitMail reads: source_id (or site_id / website / domain / source_url) = which " +
-  "lead source or website this belongs to, and picks the pod; source_name; campaign_id; lead_email / lead_name.";
+  "Your own JSON (any shape, up to 16 KB). RabbitMail reads: source_id (or customer_website / site_id / website / domain / source_url) = which " +
+  "lead source or website this belongs to, and picks the thread's pod (sending domains can be shared by several pods); source_name; campaign_id; lead_email / lead_name.";
 /** Filters shared by the thread and message lists. */
 const META_FILTERS = {
   pod_id: str("Only this pod"),
@@ -318,7 +318,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "list_pods",
-    description: "List pods with source_id, metadata, domain_count and inbox_count.",
+    description: "List pods with source_id, metadata, domain_count, inbox_count and thread_count.",
     method: "GET",
     path: "/v0/pods",
     properties: { ...PAGE },
@@ -344,6 +344,14 @@ export const TOOLS: ToolDef[] = [
     description: "Put every domain that has no pod into a pod named after its root domain (amber.example.com → example.com). Safe to repeat.",
     method: "POST",
     path: "/v0/pods/auto-assign",
+  },
+  {
+    name: "regroup_pods",
+    description:
+      "Regroup existing threads (and their messages) into pods by the source key in their metadata " +
+      "(customer_website, source_id, site_id, website ...): one pod per source, created if new, even when sources share a sending domain. Safe to repeat.",
+    method: "POST",
+    path: "/v0/pods/regroup",
   },
   {
     name: "update_domain_metadata",
