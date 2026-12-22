@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "RabbitMail: inboxes for AI agents",
     description: "Give every agent its own inbox. Send, receive and follow up on your own domains.",
-    url: "https://rabbitmail.io",
+    url: "https://rabbitmail.cc",
     siteName: "RabbitMail",
     type: "website",
   },

@@ -16,8 +16,8 @@ const CALLS = [
 ];
 
 const PROMPT = `Give yourself an email inbox with RabbitMail.
-Follow the guide at https://rabbitmail.io/docs/agents
-and use https://rabbitmail.io/docs for the full API.`;
+Follow the guide at https://rabbitmail.cc/docs/agents
+and use https://rabbitmail.cc/docs for the full API.`;
 
 function Envelope() {
   const reduced = useReducedMotion();

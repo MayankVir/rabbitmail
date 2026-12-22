@@ -238,7 +238,7 @@ function Faq() {
   return (
     <Section id="faq" className="bg-paper py-24 sm:py-32">
       <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr]">
-        <Heading title="Questions, answered." lead={<>Anything else? Write to <a className="text-air-blue hover:underline" href="mailto:hello@rabbitmail.io">hello@rabbitmail.io</a>.</>} />
+        <Heading title="Questions, answered." lead={<>Anything else? Write to <a className="text-air-blue hover:underline" href="mailto:hello@rabbitmail.cc">hello@rabbitmail.cc</a>.</>} />
         <div className="divide-y divide-ink/10 border-y border-ink/10">
           {FAQ.map(([q, a]) => (
             <details key={q} className="group py-5 [&_summary::-webkit-details-marker]:hidden">
@@ -276,7 +276,7 @@ function FinalCta() {
                 </Link>
               </Magnetic>
               <Magnetic>
-                <a href="mailto:hello@rabbitmail.io" className="rounded-xl border border-white/20 px-7 py-4 text-[16px] font-medium text-white transition-colors hover:border-white/45">
+                <a href="mailto:hello@rabbitmail.cc" className="rounded-xl border border-white/20 px-7 py-4 text-[16px] font-medium text-white transition-colors hover:border-white/45">
                   Talk to us
                 </a>
               </Magnetic>
@@ -292,7 +292,7 @@ function Footer() {
   const cols = [
     ["Product", [["Inboxes", "#product"], ["Domains", "#product"], ["Pods", "#product"], ["MCP", "#mcp"]]],
     ["Developers", [["API docs", DOCS_URL], ["Agent guide", AGENT_DOC_URL], ["Quickstart", "#developers"]]],
-    ["Account", [["Log in", "/login"], ["Sign up", "/signup"], ["Contact", "mailto:hello@rabbitmail.io"]]],
+    ["Account", [["Log in", "/login"], ["Sign up", "/signup"], ["Contact", "mailto:hello@rabbitmail.cc"]]],
   ] as const;
   return (
     <footer className="border-t border-ink/10 px-5 pt-16 pb-10 sm:px-8">
@@ -319,7 +319,7 @@ function Footer() {
       <div className="mx-auto mt-14 flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t border-ink/10 pt-6 text-[13px] text-ink/45">
         <span>© 2026 RabbitMail</span>
         <span className="flex items-center gap-2">
-          rabbitmail.io
+          rabbitmail.cc
         </span>
       </div>
     </footer>
