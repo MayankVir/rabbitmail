@@ -202,6 +202,46 @@ function Phases({ job }: { job: ImportJob }) {
   );
 }
 
+/** A real failure: a small red "failed" tag, with the reason in plain text next to it. */
+function Problem({ reason }: { reason?: string | null }) {
+  return (
+    <span className="flex min-w-0 items-center justify-end gap-2 text-right text-xs">
+      {reason && <span className="text-muted-foreground">{reason}</span>}
+      <StatusBadge status="failed" className="shrink-0" />
+    </span>
+  );
+}
+
+/** Inboxes that weren't created. Most just wait on a domain that wasn't added: those are grouped per domain, not listed as errors. */
+function NotCreated({ failed }: { failed: { inbox: string; error: string }[] }) {
+  const byDomain = new Map<string, string[]>();
+  const other: { inbox: string; error: string }[] = [];
+  for (const x of failed) {
+    const m = /^Not created: (\S+) wasn't added/.exec(x.error);
+    if (m) byDomain.set(m[1], [...(byDomain.get(m[1]) ?? []), x.inbox]);
+    else other.push(x);
+  }
+  return (
+    <Section title={`Inboxes not created (${failed.length})`} empty="">
+      {[...byDomain].map(([domain, inboxes]) => (
+        <li key={domain} className="text-xs">
+          <span className="text-muted-foreground">
+            {inboxes.length} inbox{inboxes.length > 1 ? "es" : ""} on <Mono>{domain}</Mono>, waiting for that domain to be added:
+          </span>{" "}
+          <span className="font-mono text-[11px]">{inboxes.map((i) => i.split("@")[0]).join(", ")}</span>
+        </li>
+      ))}
+      {other.slice(0, 200).map((x) => (
+        <li key={x.inbox} className="flex justify-between gap-3 text-xs">
+          <Mono>{x.inbox}</Mono>
+          <Problem reason={x.error} />
+        </li>
+      ))}
+      {other.length > 200 && <li className="text-xs text-muted-foreground">…and {other.length - 200} more</li>}
+    </Section>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="rounded-md border border-border p-3">
@@ -426,7 +466,11 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
             {(r.domains ?? []).map((d) => (
               <li key={d.domain} className="flex items-center justify-between gap-2">
                 <Mono>{d.domain}</Mono>
-                {d.ok ? <StatusBadge status={d.status ?? "pending"} /> : <span className="text-xs text-destructive">{d.error}</span>}
+                {d.ok ? (
+                  <StatusBadge status={d.status === "verified" ? "verified" : "awaiting dns"} />
+                ) : (
+                  <Problem reason={d.error} />
+                )}
               </li>
             ))}
             {pendingDomains.length > 0 && (
@@ -445,17 +489,7 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
               <li className="pt-1 text-xs text-muted-foreground">AgentMail owns its own domain, so these inboxes moved to ours with their full history.</li>
             )}
           </Section>
-          {(r.inboxes?.failed ?? []).length > 0 && (
-            <Section title={`Inboxes not created (${r.inboxes!.failed.length})`} empty="">
-              {r.inboxes!.failed.slice(0, 200).map((x) => (
-                <li key={x.inbox} className="flex justify-between gap-3 text-xs">
-                  <Mono>{x.inbox}</Mono>
-                  <span className="text-right text-destructive">{x.error}</span>
-                </li>
-              ))}
-              {r.inboxes!.failed.length > 200 && <li className="text-xs text-muted-foreground">…and {r.inboxes!.failed.length - 200} more</li>}
-            </Section>
-          )}
+          {(r.inboxes?.failed ?? []).length > 0 && <NotCreated failed={r.inboxes!.failed} />}
           <Section title="Webhooks (switched off)" empty="No webhooks.">
             {(r.webhooks ?? []).map((w) => (
               <li key={w.url} className="text-xs">
@@ -463,7 +497,7 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
                 {w.ok ? (
                   w.dropped_event_types?.length ? <span className="text-muted-foreground"> · not available here: {w.dropped_event_types.join(", ")}</span> : null
                 ) : (
-                  <span className="text-destructive"> · {w.error}</span>
+                  <span className="ml-2 inline-flex"><Problem reason={w.error} /></span>
                 )}
               </li>
             ))}
@@ -516,9 +550,9 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
                   <TableCell className="font-mono text-[13px]">
                     {i.inbox_id ?? i.source_inbox_id}
                     {i.failures.length > 0 && (
-                      <details className="mt-1 font-sans text-xs text-destructive">
-                        <summary className="cursor-pointer">{i.failures.length} failed</summary>
-                        <ul className="mt-1 space-y-0.5">
+                      <details className="mt-1 font-sans text-xs">
+                        <summary className="cursor-pointer text-destructive">{i.failures.length} failed</summary>
+                        <ul className="mt-1 space-y-0.5 text-muted-foreground">
                           {i.failures.slice(0, 20).map((f) => (
                             <li key={f.source_id}>
                               <Mono>{f.source_id}</Mono>: {f.error}
@@ -529,7 +563,7 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
                     )}
                   </TableCell>
                   <TableCell>
-                    <StatusBadge status={i.status === "messages" ? "copying" : i.status} />
+                    <StatusBadge status={i.status === "messages" ? "copying" : i.status === "pending" ? "queued" : i.status} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{i.listed.toLocaleString()}</TableCell>
                   <TableCell className="text-right tabular-nums">{i.imported.toLocaleString()}</TableCell>

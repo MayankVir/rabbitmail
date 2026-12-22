@@ -126,7 +126,7 @@ function DomainDetails({ d, onClose, onChange }: { d: Domain | null; onClose: ()
                 {d.status === "verified"
                   ? `Verified ${timeAgo(d.verified_at)}. Inboxes can use this domain.`
                   : "Publish the records below at your DNS provider. We check automatically every few minutes."}
-                {d.failure_reason ? <span className="ml-1 text-destructive">({d.failure_reason})</span> : null}
+                {d.failure_reason ? <span className={cn("ml-1", d.status === "failed" ? "text-destructive" : "text-warning")}>{reasonText(d.failure_reason, d.domain)}</span> : null}
               </DialogDescription>
             </DialogHeader>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
@@ -264,6 +264,21 @@ const STATUS_TABS = [
   { id: "failed", label: "Failed" },
 ];
 
+/** Plain wording for a domain's check result. Red only when the domain actually failed; otherwise it's still waiting on DNS. */
+function reasonText(reason: string, domain: string) {
+  switch (reason) {
+    case "identity_missing":
+      return "Registration missing. Delete the domain and add it again.";
+    case "dkim_failed":
+      return "DKIM records weren't found. Check the CNAME records below, then add the domain again.";
+    case "ses_mail_from_failed":
+    case "mail_from_failed":
+      return `Waiting for the MAIL FROM records (MX and TXT on mail.${domain}).`;
+    default:
+      return reason.replace(/_/g, " ");
+  }
+}
+
 export default function DomainsPage() {
   const [pageSize, setPageSize] = useState(25);
   const [status, setStatus] = useState("");
@@ -324,7 +339,9 @@ export default function DomainsPage() {
                             <CopyButton value={d.domain} label="Copy domain" className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" />
                           </span>
                         </div>
-                        {d.failure_reason ? <p className="text-xs text-destructive">{d.failure_reason}</p> : null}
+                        {d.failure_reason ? (
+                          <p className={cn("text-xs", d.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{reasonText(d.failure_reason, d.domain)}</p>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={d.status} />

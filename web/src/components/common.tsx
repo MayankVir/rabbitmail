@@ -90,6 +90,8 @@ const STATUS_STYLES: Record<string, string> = {
   completed: "border-success/30 bg-success/10 text-success",
   done: "border-success/30 bg-success/10 text-success",
   cancelled: "text-muted-foreground",
+  "awaiting dns": "border-warning/30 bg-warning/10 text-warning",
+  queued: "text-muted-foreground",
   ready: "border-brand/30 bg-brand/10 text-brand",
   discarding: "border-warning/30 bg-warning/10 text-warning",
   discarded: "text-muted-foreground",
