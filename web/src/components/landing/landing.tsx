@@ -15,7 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Logo, Nav } from "./nav";
 import { AGENT_DOC_URL, API_BASE, DOCS_URL } from "./constants";
-import { Hero } from "./hero";
+import { HeroStack } from "./hero-stack";
 import { Story } from "./story";
 import { CodeTabs } from "./code-tabs";
 import { Magnetic, RevealText, Spotlight } from "./interactions";
@@ -326,12 +326,12 @@ function Footer() {
   );
 }
 
-export function Landing({ hero }: { hero?: React.ReactNode }) {
+export function Landing() {
   return (
     <div className={cn("min-h-screen bg-[#fbfbfc] font-body text-ink antialiased selection:bg-air-blue selection:text-white")}>
       <Nav />
       <main>
-        {hero ?? <Hero />}
+        <HeroStack />
         <Story />
         <Developers />
         <Product />

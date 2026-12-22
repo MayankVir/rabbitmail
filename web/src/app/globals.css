@@ -275,14 +275,3 @@ html:has(.docs-prose) { scroll-padding-top: 5.5rem; }
   .reveal-word { transform: none; transition: none; }
 }
 
-@keyframes rm-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-8px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  [class*="rm-float"] { animation: none !important; }
-}
-@keyframes rm-pop {
-  0% { transform: scale(0.6); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
-}
