@@ -15,7 +15,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Logo, Nav } from "./nav";
 import { AGENT_DOC_URL, API_BASE, DOCS_URL } from "./constants";
-import { LiveThread } from "./live-thread";
+import { Hero } from "./hero";
+import { Story } from "./story";
 import { CodeTabs } from "./code-tabs";
 
 
@@ -30,88 +31,8 @@ function Section({ id, className, children }: { id?: string; className?: string;
 function Heading({ title, lead, className, invert }: { title: React.ReactNode; lead?: React.ReactNode; className?: string; invert?: boolean }) {
   return (
     <div className={cn("max-w-2xl", className)}>
-      <h2 className={cn("font-display text-[clamp(2rem,4.4vw,3.4rem)] leading-[1.02] font-bold tracking-[-0.035em]", invert ? "text-white" : "text-ink")}>{title}</h2>
+      <h2 className={cn("font-wide text-[clamp(2rem,4.2vw,3.3rem)] leading-[0.98] font-extrabold tracking-[-0.03em]", invert ? "text-white" : "text-ink")}>{title}</h2>
       {lead && <p className={cn("mt-4 text-[17px] leading-relaxed", invert ? "text-white/65" : "text-ink/65")}>{lead}</p>}
-    </div>
-  );
-}
-
-/* ---------------- Hero ---------------- */
-
-function Hero() {
-  return (
-    <Section className="relative overflow-hidden pt-32 pb-20 sm:pt-40 lg:pb-28">
-      <div className="paper-grain pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_75%)]" aria-hidden />
-      <div className="relative grid items-center gap-14 lg:grid-cols-[0.95fr_1.1fr] lg:gap-12">
-        <div>
-          <a
-            href="#mcp"
-            className="inline-flex items-center gap-2 rounded-full border border-ink/10 bg-white/80 py-1 pr-3 pl-1 text-[13px] text-ink/75 shadow-sm backdrop-blur transition-colors hover:border-ink/20"
-          >
-            <span className="rounded-full bg-air-blue px-2 py-0.5 text-[11px] font-semibold text-white">New</span>
-            39 MCP tools for Claude, ChatGPT and Cursor
-            <ArrowUpRightIcon className="size-3.5" />
-          </a>
-          <h1 className="mt-6 font-display text-[clamp(2.9rem,7.2vw,5.6rem)] leading-[0.95] font-extrabold tracking-[-0.045em] text-ink">
-            Give every agent its own inbox.
-          </h1>
-          <p className="mt-6 max-w-xl text-[18px] leading-relaxed text-ink/65">
-            RabbitMail is the email API for AI agents. Create real inboxes on your own domains, send and follow up, and get every reply back as a
-            webhook, all from a few API calls.
-          </p>
-          <div className="mt-9 flex flex-wrap items-center gap-3">
-            <Link
-              href="/signup"
-              className="group relative overflow-hidden rounded-2xl bg-ink px-6 py-3.5 text-[16px] font-semibold text-white shadow-[0_14px_30px_-14px_rgba(13,19,33,0.8)] transition-transform hover:-translate-y-0.5 active:scale-[0.97]"
-            >
-              <span className="airmail absolute inset-x-0 bottom-0 h-[3px] opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
-              Create your first inbox
-            </Link>
-            <a href={DOCS_URL} className="rounded-2xl border border-ink/15 bg-white px-6 py-3.5 text-[16px] font-medium text-ink transition-colors hover:border-ink/30">
-              Read the API docs
-            </a>
-          </div>
-          <ul className="mt-9 flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-ink/60">
-            {["Your own domains", "DNS verified for you", "Replies as webhooks"].map((t) => (
-              <li key={t} className="flex items-center gap-1.5">
-                <CheckIcon className="size-4 text-air-blue" strokeWidth={2.5} />
-                {t}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <LiveThread />
-      </div>
-    </Section>
-  );
-}
-
-/* ---------------- Use-case marquee ---------------- */
-
-const USES = [
-  "Scheduling assistants",
-  "Recruiting coordination",
-  "Order and delivery updates",
-  "Customer support triage",
-  "Customer follow-ups",
-  "Invoice and receipt parsing",
-  "Sign-up verification codes",
-  "Partner introductions",
-];
-
-function Marquee() {
-  return (
-    <div className="border-y border-ink/10 bg-white py-5" aria-label="What teams build">
-      <div className="flex overflow-hidden [mask-image:linear-gradient(90deg,transparent,black_10%,black_90%,transparent)]">
-        <ul className="marquee flex shrink-0 gap-10 pr-10">
-          {[...USES, ...USES].map((u, i) => (
-            <li key={i} aria-hidden={i >= USES.length} className="flex shrink-0 items-center gap-3 font-display text-[20px] font-semibold tracking-tight whitespace-nowrap text-ink/35">
-              <span className={cn("size-2 rotate-45", i % 2 ? "bg-air-red" : "bg-air-blue")} />
-              {u}
-            </li>
-          ))}
-        </ul>
-      </div>
     </div>
   );
 }
@@ -137,7 +58,7 @@ function Developers() {
           ["Realtime events", "Webhooks or a WebSocket stream for every send, reply and bounce."],
         ].map(([t, d]) => (
           <div key={t} className="border-l-2 border-ink/10 pl-4">
-            <dt className="font-display text-[18px] font-semibold tracking-tight text-ink">{t}</dt>
+            <dt className="font-semiwide text-[18px] font-semibold tracking-tight text-ink">{t}</dt>
             <dd className="mt-1.5 text-[15px] leading-relaxed text-ink/60">{d}</dd>
           </div>
         ))}
@@ -155,7 +76,7 @@ function Tile({ className, icon: Icon, title, text, children }: { className?: st
         <span className="flex size-9 items-center justify-center rounded-xl bg-paper text-ink">
           <Icon className="size-[18px]" />
         </span>
-        <h3 className="font-display text-[20px] font-semibold tracking-tight text-ink">{title}</h3>
+        <h3 className="font-semiwide text-[20px] font-semibold tracking-tight text-ink">{title}</h3>
       </div>
       <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink/60">{text}</p>
       {children && <div className="mt-6 flex-1">{children}</div>}
@@ -307,44 +228,12 @@ function Product() {
             ].map(([k, v]) => (
               <div key={k} className="rounded-2xl bg-paper p-3">
                 <p className="text-[12px] text-ink/45">{k}</p>
-                <p className="mt-1 font-display text-[15px] font-semibold tracking-tight text-ink">{v}</p>
+                <p className="mt-1 font-semiwide text-[15px] font-semibold tracking-tight text-ink">{v}</p>
               </div>
             ))}
           </div>
         </Tile>
       </div>
-    </Section>
-  );
-}
-
-/* ---------------- How a conversation runs (a real sequence) ---------------- */
-
-const FLOW = [
-  ["Create an inbox", "POST /v0/inboxes on a verified domain."],
-  ["Send the first email", "Idempotent, tagged with your own metadata."],
-  ["Follow up", "Send again with thread_id. It lands in the same thread."],
-  ["Get the reply", "message.received hits your webhook within seconds."],
-  ["Answer in-thread", "Reply, forward, or hand off to a person in the console."],
-];
-
-function Flow() {
-  return (
-    <Section className="py-24 sm:py-32">
-      <Heading title="How one conversation runs." lead="The same five steps whether your agent handles one conversation or ten thousand." />
-      <ol className="relative mt-14 grid gap-8 md:grid-cols-5 md:gap-4">
-        <span className="airmail absolute top-[19px] right-[10%] left-[10%] hidden h-[3px] rounded-full opacity-80 md:block" aria-hidden />
-        {FLOW.map(([t, d], i) => (
-          <li key={t} className="relative flex gap-4 md:flex-col md:gap-0">
-            <span className="relative z-10 flex size-10 shrink-0 items-center justify-center rounded-full border border-ink/15 bg-white font-display text-[15px] font-bold text-ink shadow-sm">
-              {i + 1}
-            </span>
-            <div className="md:mt-5">
-              <h3 className="font-display text-[18px] font-semibold tracking-tight text-ink">{t}</h3>
-              <p className="mt-1.5 text-[14px] leading-relaxed text-ink/60">{d}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
     </Section>
   );
 }
@@ -368,7 +257,7 @@ const TOOLS = [
 
 function Mcp() {
   return (
-    <Section id="mcp" className="relative overflow-hidden bg-ink py-24 sm:py-32">
+    <Section id="mcp" className="relative overflow-hidden bg-night py-24 sm:py-32">
       <div className="pointer-events-none absolute -top-40 right-[-10%] size-[520px] rounded-full bg-air-blue/25 blur-[120px]" aria-hidden />
       <div className="pointer-events-none absolute bottom-[-30%] left-[-10%] size-[420px] rounded-full bg-air-red/15 blur-[120px]" aria-hidden />
       <div className="relative grid items-center gap-14 lg:grid-cols-2">
@@ -431,7 +320,7 @@ function Boundaries() {
         <dl className="grid gap-x-10 gap-y-10 sm:grid-cols-2">
           {items.map(([Icon, t, d]) => (
             <div key={t}>
-              <dt className="flex items-center gap-2.5 font-display text-[18px] font-semibold tracking-tight text-ink">
+              <dt className="flex items-center gap-2.5 font-semiwide text-[18px] font-semibold tracking-tight text-ink">
                 <Icon className="size-5 text-air-blue" /> {t}
               </dt>
               <dd className="mt-2 text-[15px] leading-relaxed text-ink/60">{d}</dd>
@@ -462,7 +351,7 @@ function Faq() {
         <div className="divide-y divide-ink/10 border-y border-ink/10">
           {FAQ.map(([q, a]) => (
             <details key={q} className="group py-5 [&_summary::-webkit-details-marker]:hidden">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-6 font-display text-[18px] font-semibold tracking-tight text-ink">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-6 font-semiwide text-[18px] font-semibold tracking-tight text-ink">
                 {q}
                 <PlusIcon className="size-5 shrink-0 text-ink/40 transition-transform duration-300 group-open:rotate-45" />
               </summary>
@@ -484,7 +373,7 @@ function FinalCta() {
         <div className="relative overflow-hidden rounded-[28px] bg-white px-6 py-16 text-center sm:px-12 sm:py-24">
           <div className="paper-grain pointer-events-none absolute inset-0 opacity-60" aria-hidden />
           <div className="relative">
-            <h2 className="mx-auto max-w-3xl font-display text-[clamp(2.4rem,6vw,4.6rem)] leading-[0.98] font-extrabold tracking-[-0.045em] text-ink">
+            <h2 className="mx-auto max-w-3xl font-wide text-[clamp(2.4rem,6vw,4.8rem)] leading-[0.95] font-extrabold tracking-[-0.035em] text-ink">
               Your agents are ready to write back.
             </h2>
             <p className="mx-auto mt-5 max-w-lg text-[17px] text-ink/60">Set up a domain, create an inbox and send your first email in a few minutes.</p>
@@ -547,10 +436,9 @@ export function Landing() {
       <Nav />
       <main>
         <Hero />
-        <Marquee />
+        <Story />
         <Developers />
         <Product />
-        <Flow />
         <Mcp />
         <Boundaries />
         <Faq />

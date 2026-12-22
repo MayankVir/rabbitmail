@@ -7,9 +7,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-instrument);
-  --font-mono: var(--font-jetbrains-mono);
-  --font-heading: var(--font-bricolage);
+  --font-sans: var(--font-archivo);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-archivo);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-success: var(--success);
@@ -149,8 +149,9 @@
     @apply font-sans;
   }
   h1, h2, h3 {
-    font-family: var(--font-bricolage);
-    letter-spacing: -0.025em;
+    font-family: var(--font-archivo);
+    font-stretch: 108%;
+    letter-spacing: -0.02em;
   }
   /* Respect the OS setting for every CSS animation and transition below. */
   @media (prefers-reduced-motion: reduce) {
@@ -169,6 +170,14 @@
 @keyframes rm-ping-soft {
   0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--brand) 55%, transparent); }
   80%, 100% { box-shadow: 0 0 0 5px color-mix(in oklch, var(--brand) 0%, transparent); }
+}
+
+/* Archivo's expanded cut, for display type. */
+@utility font-wide {
+  font-stretch: 125%;
+}
+@utility font-semiwide {
+  font-stretch: 112%;
 }
 
 @utility shimmer {
@@ -198,11 +207,12 @@
   --color-ink: #0d1321;
   --color-ink-soft: #1b2335;
   --color-paper: #f4f5f7;
+  --color-night: #070b16;
   --color-air-red: #e0393e;
   --color-air-blue: #2143d6;
   --color-stamp: #5b6475;
-  --font-display: var(--font-bricolage);
-  --font-body: var(--font-instrument);
+  --font-display: var(--font-archivo);
+  --font-body: var(--font-archivo);
 }
 
 /* The airmail envelope edge: red, white, blue diagonal bars. */
@@ -247,10 +257,10 @@ html:has(.docs-prose) { scroll-padding-top: 5.5rem; }
 @media (max-width: 1023px) { html:has(.docs-prose) { scroll-padding-top: 8.5rem; } }
 .docs-prose { color: color-mix(in oklch, var(--color-ink) 82%, transparent); font-size: 16px; line-height: 1.75; }
 .docs-prose > :first-child { margin-top: 0; }
-.docs-prose h1 { font-family: var(--font-bricolage); font-size: clamp(2rem, 4vw, 2.75rem); line-height: 1.1; font-weight: 700; color: var(--color-ink); letter-spacing: -0.035em; margin-bottom: 1.25rem; }
+.docs-prose h1 { font-family: var(--font-archivo); font-size: clamp(2rem, 4vw, 2.75rem); line-height: 1.1; font-weight: 700; color: var(--color-ink); letter-spacing: -0.035em; margin-bottom: 1.25rem; }
 .docs-prose h2 { font-size: 1.75rem; line-height: 1.2; font-weight: 700; color: var(--color-ink); margin-top: 3.5rem; padding-top: 2rem; border-top: 1px solid color-mix(in oklch, var(--color-ink) 9%, transparent); margin-bottom: 1rem; }
 .docs-prose h3 { font-size: 1.25rem; line-height: 1.3; font-weight: 650; color: var(--color-ink); margin-top: 2.5rem; margin-bottom: 0.75rem; }
-.docs-prose h4 { font-family: var(--font-bricolage); font-size: 1.05rem; font-weight: 600; color: var(--color-ink); margin-top: 2rem; margin-bottom: 0.5rem; }
+.docs-prose h4 { font-family: var(--font-archivo); font-size: 1.05rem; font-weight: 600; color: var(--color-ink); margin-top: 2rem; margin-bottom: 0.5rem; }
 .docs-prose h2, .docs-prose h3 { position: relative; }
 .docs-prose .anchor { position: absolute; left: -1.1em; padding-right: 0.3em; color: var(--color-air-blue); opacity: 0; text-decoration: none; transition: opacity 0.15s; }
 .docs-prose h2:hover .anchor, .docs-prose h3:hover .anchor { opacity: 0.7; }
@@ -263,11 +273,11 @@ html:has(.docs-prose) { scroll-padding-top: 5.5rem; }
 .docs-prose strong { color: var(--color-ink); font-weight: 600; }
 .docs-prose a { color: var(--color-air-blue); text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--color-air-blue) 35%, transparent); text-underline-offset: 3px; }
 .docs-prose a:hover { text-decoration-color: var(--color-air-blue); }
-.docs-prose :not(pre) > code { font-family: var(--font-jetbrains-mono); font-size: 0.86em; color: var(--color-ink); background: color-mix(in oklch, var(--color-ink) 6%, transparent); border-radius: 6px; padding: 0.12em 0.4em; overflow-wrap: anywhere; }
+.docs-prose :not(pre) > code { font-family: var(--font-geist-mono); font-size: 0.86em; color: var(--color-ink); background: color-mix(in oklch, var(--color-ink) 6%, transparent); border-radius: 6px; padding: 0.12em 0.4em; overflow-wrap: anywhere; }
 .docs-prose .code-block { position: relative; margin: 1.25rem 0; border-radius: 14px; background: var(--color-ink); overflow: hidden; box-shadow: 0 12px 30px -20px rgba(13, 19, 33, 0.6); }
 .docs-prose .code-block::before { content: ""; display: block; height: 3px; background: repeating-linear-gradient(-45deg, var(--color-air-red) 0 14px, transparent 14px 22px, var(--color-air-blue) 22px 36px, transparent 36px 44px); opacity: 0.9; }
-.docs-prose .code-lang { position: absolute; top: 0.65rem; right: 0.9rem; font-family: var(--font-jetbrains-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.4); }
-.docs-prose pre { overflow-x: auto; padding: 1.1rem 1.25rem 1.2rem; font-family: var(--font-jetbrains-mono); font-size: 13.5px; line-height: 1.7; color: #e6e9f2; }
+.docs-prose .code-lang { position: absolute; top: 0.65rem; right: 0.9rem; font-family: var(--font-geist-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.4); }
+.docs-prose pre { overflow-x: auto; padding: 1.1rem 1.25rem 1.2rem; font-family: var(--font-geist-mono); font-size: 13.5px; line-height: 1.7; color: #e6e9f2; }
 .docs-prose .table-wrap { margin: 1.25rem 0; overflow-x: auto; border: 1px solid color-mix(in oklch, var(--color-ink) 10%, transparent); border-radius: 14px; background: #fff; }
 .docs-prose table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.55; }
 .docs-prose th { text-align: left; font-weight: 600; color: var(--color-ink); background: color-mix(in oklch, var(--color-ink) 3.5%, transparent); padding: 0.7rem 1rem; border-bottom: 1px solid color-mix(in oklch, var(--color-ink) 10%, transparent); white-space: nowrap; }

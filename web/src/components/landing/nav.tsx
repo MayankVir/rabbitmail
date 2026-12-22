@@ -13,6 +13,7 @@ export { Logo };
 
 
 const LINKS = [
+  { href: "/#how", label: "How it works" },
   { href: "/#product", label: "Product" },
   { href: "/#developers", label: "Developers" },
   { href: "/#mcp", label: "MCP" },
@@ -38,18 +39,19 @@ export function Nav() {
         aria-label="Main"
         className={cn(
           "mx-auto flex h-14 max-w-6xl items-center justify-between rounded-2xl px-3 transition-[background-color,box-shadow,border-color] duration-300 sm:px-4",
+          // Dark glass reads on the night hero and on the light sections below it.
           scrolled || open
-            ? "border border-ink/10 bg-white/80 shadow-[0_8px_30px_-18px_rgba(13,19,33,0.35)] backdrop-blur-xl"
+            ? "border border-white/10 bg-night/90 shadow-[0_12px_40px_-20px_rgba(7,11,22,0.8)] backdrop-blur-xl"
             : "border border-transparent",
         )}
       >
         <Link href="/" aria-label="RabbitMail home" className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-air-blue">
-          <Logo />
+          <Logo className="text-white" markClassName="bg-white text-ink" />
         </Link>
         <ul className="hidden items-center gap-1 md:flex">
           {LINKS.map((l) => (
             <li key={l.label}>
-              <a href={l.href} className="rounded-lg px-3 py-2 text-[15px] text-ink/70 transition-colors hover:bg-ink/5 hover:text-ink">
+              <a href={l.href} className="rounded-lg px-3 py-2 text-[15px] text-white/70 transition-colors hover:bg-white/10 hover:text-white">
                 {l.label}
               </a>
             </li>
@@ -57,15 +59,15 @@ export function Nav() {
         </ul>
         <div className="hidden items-center gap-2 md:flex">
           {ready && session ? (
-            <Link href="/overview" className="rounded-xl bg-ink px-4 py-2 text-[15px] font-medium text-white transition-transform hover:-translate-y-px active:scale-[0.97]">
+            <Link href="/overview" className="rounded-xl bg-white px-4 py-2 text-[15px] font-semibold text-ink transition-transform hover:-translate-y-px active:scale-[0.97]">
               Open console
             </Link>
           ) : (
             <>
-              <Link href="/login" className="rounded-xl px-3 py-2 text-[15px] text-ink/80 transition-colors hover:text-ink">
+              <Link href="/login" className="rounded-xl px-3 py-2 text-[15px] text-white/75 transition-colors hover:text-white">
                 Log in
               </Link>
-              <Link href="/signup" className="rounded-xl bg-ink px-4 py-2 text-[15px] font-medium text-white transition-transform hover:-translate-y-px active:scale-[0.97]">
+              <Link href="/signup" className="rounded-xl bg-white px-4 py-2 text-[15px] font-semibold text-ink transition-transform hover:-translate-y-px active:scale-[0.97]">
                 Start free
               </Link>
             </>
@@ -73,7 +75,7 @@ export function Nav() {
         </div>
         <button
           type="button"
-          className="flex size-10 items-center justify-center rounded-xl text-ink md:hidden"
+          className="flex size-10 items-center justify-center rounded-xl text-white md:hidden"
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
