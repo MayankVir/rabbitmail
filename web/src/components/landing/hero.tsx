@@ -8,6 +8,7 @@ import { useGSAP } from "@gsap/react";
 import { ArrowUpRightIcon } from "lucide-react";
 import type { EnvelopeField } from "./envelope-field";
 import { DOCS_URL } from "./constants";
+import { Magnetic } from "./interactions";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -73,6 +74,7 @@ export function Hero() {
       {/* Keeps the headline readable over the moving envelopes. */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_62%_70%_at_14%_58%,rgba(7,11,22,0.96),rgba(7,11,22,0.8)_40%,rgba(7,11,22,0.25)_68%,transparent_85%)]" aria-hidden />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-night to-transparent" aria-hidden />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-night to-transparent" aria-hidden />
 
       <div className="hero-a relative mx-auto flex h-full max-w-7xl flex-col justify-start px-5 pt-28 sm:px-8 md:justify-center md:pt-16">
         <a
@@ -83,7 +85,7 @@ export function Hero() {
           39 tools for Claude, ChatGPT and Cursor
           <ArrowUpRightIcon className="size-3.5" />
         </a>
-        <h1 className="font-wide mt-7 max-w-[15ch] text-[clamp(2.6rem,7.4vw,6.6rem)] leading-[0.92] font-extrabold tracking-[-0.035em]">
+        <h1 className="font-wide mt-7 max-w-[15ch] text-[clamp(2.5rem,6.2vw,5.6rem)] leading-[1.03] font-semibold tracking-[-0.035em]">
           <span className="block overflow-hidden pb-[0.06em]"><span className="hero-line block">Give every</span></span>
           <span className="block overflow-hidden pb-[0.06em]"><span className="hero-line block">agent its</span></span>
           <span className="block overflow-hidden pb-[0.06em]"><span className="hero-line block">own inbox.</span></span>
@@ -92,23 +94,26 @@ export function Hero() {
           RabbitMail is the email API for AI agents. Create real inboxes on your own domains, send and follow up, and get every reply back as a webhook.
         </p>
         <div className="hero-fade mt-9 flex flex-wrap items-center gap-3">
+          <Magnetic>
           <Link
             href="/signup"
             className="group relative overflow-hidden rounded-xl bg-white px-6 py-3.5 text-[16px] font-semibold text-ink transition-transform hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            <span className="airmail absolute inset-x-0 bottom-0 h-[3px]" aria-hidden />
             Create your first inbox
           </Link>
+          </Magnetic>
+          <Magnetic>
           <a href={DOCS_URL} className="rounded-xl border border-white/20 px-6 py-3.5 text-[16px] font-medium text-white transition-colors hover:border-white/45 hover:bg-white/[0.04]">
             Read the docs
           </a>
+          </Magnetic>
         </div>
       </div>
 
       <div className="hero-b invisible absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_55%_45%_at_50%_50%,rgba(7,11,22,0.9),transparent_75%)]" aria-hidden />
         <p className="relative font-mono text-[14px] text-[#9fb3ff]">POST /v0/inboxes</p>
-        <h2 className="font-wide relative mt-5 max-w-[16ch] text-[clamp(2.2rem,6vw,5.2rem)] leading-[0.95] font-extrabold tracking-[-0.035em] text-white">
+        <h2 className="font-wide relative mt-5 max-w-[17ch] text-[clamp(2.1rem,5.2vw,4.6rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-white">
           One request makes an inbox. Make ten thousand.
         </h2>
         <p className="relative mt-6 max-w-lg text-[17px] leading-relaxed text-white/70">

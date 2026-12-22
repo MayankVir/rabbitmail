@@ -2,7 +2,6 @@ import Link from "next/link";
 import {
   ArrowUpRightIcon,
   BoxesIcon,
-  CheckIcon,
   GlobeIcon,
   KeyRoundIcon,
   MessagesSquareIcon,
@@ -18,6 +17,8 @@ import { AGENT_DOC_URL, API_BASE, DOCS_URL } from "./constants";
 import { Hero } from "./hero";
 import { Story } from "./story";
 import { CodeTabs } from "./code-tabs";
+import { Magnetic, RevealText, Spotlight } from "./interactions";
+import { DnsList, EventList, Guardrails, InboxField, PodFlow, ThreadMini, ToolChips } from "./tiles";
 
 
 function Section({ id, className, children }: { id?: string; className?: string; children: React.ReactNode }) {
@@ -28,10 +29,10 @@ function Section({ id, className, children }: { id?: string; className?: string;
   );
 }
 
-function Heading({ title, lead, className, invert }: { title: React.ReactNode; lead?: React.ReactNode; className?: string; invert?: boolean }) {
+function Heading({ title, lead, className, invert }: { title: string; lead?: React.ReactNode; className?: string; invert?: boolean }) {
   return (
     <div className={cn("max-w-2xl", className)}>
-      <h2 className={cn("font-wide text-[clamp(2rem,4.2vw,3.3rem)] leading-[0.98] font-extrabold tracking-[-0.03em]", invert ? "text-white" : "text-ink")}>{title}</h2>
+      <RevealText text={title} className={cn("font-wide text-[clamp(2rem,4.2vw,3.3rem)] leading-[1.06] font-semibold tracking-[-0.028em]", invert ? "text-white" : "text-ink")} />
       {lead && <p className={cn("mt-4 text-[17px] leading-relaxed", invert ? "text-white/65" : "text-ink/65")}>{lead}</p>}
     </div>
   );
@@ -57,7 +58,7 @@ function Developers() {
           ["Threads built in", "Pass thread_id to follow up. In-Reply-To and Re: are set for you."],
           ["Realtime events", "Webhooks or a WebSocket stream for every send, reply and bounce."],
         ].map(([t, d]) => (
-          <div key={t} className="border-l-2 border-ink/10 pl-4">
+          <div key={t} className="border-l-2 border-ink/10 pl-4 transition-colors duration-300 hover:border-air-blue">
             <dt className="font-semiwide text-[18px] font-semibold tracking-tight text-ink">{t}</dt>
             <dd className="mt-1.5 text-[15px] leading-relaxed text-ink/60">{d}</dd>
           </div>
@@ -71,128 +72,21 @@ function Developers() {
 
 function Tile({ className, icon: Icon, title, text, children }: { className?: string; icon: React.ElementType; title: string; text: string; children?: React.ReactNode }) {
   return (
-    <div className={cn("group relative flex flex-col overflow-hidden rounded-[28px] border border-ink/10 bg-white p-6 transition-shadow duration-300 hover:shadow-[0_24px_50px_-30px_rgba(13,19,33,0.45)] sm:p-7", className)}>
+    <Spotlight
+      tilt={3}
+      className={cn("group overflow-hidden rounded-[28px] border border-ink/10 bg-white transition-shadow duration-300 hover:shadow-[0_30px_60px_-34px_rgba(13,19,33,0.5)]", className)}
+    >
+      <div className="flex h-full flex-col p-6 sm:p-7">
       <div className="flex items-center gap-2.5">
-        <span className="flex size-9 items-center justify-center rounded-xl bg-paper text-ink">
+        <span className="flex size-9 items-center justify-center rounded-xl bg-paper text-ink transition-all duration-300 group-hover:-rotate-6 group-hover:bg-air-blue group-hover:text-white">
           <Icon className="size-[18px]" />
         </span>
         <h3 className="font-semiwide text-[20px] font-semibold tracking-tight text-ink">{title}</h3>
       </div>
       <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink/60">{text}</p>
       {children && <div className="mt-6 flex-1">{children}</div>}
-    </div>
-  );
-}
-
-function InboxField() {
-  // A field of inboxes; a few light up as if mail is moving through them.
-  const cells = Array.from({ length: 120 });
-  return (
-    <div className="grid grid-cols-12 gap-1 sm:grid-cols-20 lg:grid-cols-24" aria-hidden>
-      {cells.map((_, i) => {
-        const lit = (i * 37) % 11 === 0;
-        const red = (i * 53) % 17 === 0;
-        return (
-          <span
-            key={i}
-            className={cn("aspect-square rounded-[4px]", red ? "animate-pulse bg-air-red" : lit ? "animate-pulse bg-air-blue" : "bg-ink/[0.06]")}
-            style={lit || red ? { animationDelay: `${(i % 9) * 0.35}s`, animationDuration: "2.6s" } : undefined}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function DnsList() {
-  const rows = [
-    ["MX", "Receiving", "inbound-smtp"],
-    ["TXT", "SPF", "v=spf1 include:amazonses.com"],
-    ["CNAME", "DKIM × 3", "dkim.amazonses.com"],
-    ["TXT", "DMARC", "v=DMARC1; p=none"],
-  ];
-  return (
-    <ul className="space-y-1.5 font-mono text-[12px]">
-      {rows.map(([type, name, value]) => (
-        <li key={name} className="flex items-center gap-3 rounded-xl bg-paper px-3 py-2">
-          <span className="w-12 text-ink/45">{type}</span>
-          <span className="w-20 text-ink">{name}</span>
-          <span className="hidden flex-1 truncate text-ink/40 sm:block">{value}</span>
-          <span className="ml-auto flex items-center gap-1 text-[11px] text-emerald-700">
-            <CheckIcon className="size-3.5" strokeWidth={2.5} /> live
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function EventList() {
-  const events = [
-    ["message.sent", "bg-ink/40"],
-    ["message.delivered", "bg-air-blue"],
-    ["message.received", "bg-air-red"],
-    ["message.bounced", "bg-amber-500"],
-    ["message.complained", "bg-amber-600"],
-    ["domain.verified", "bg-emerald-500"],
-  ];
-  return (
-    <ul className="flex flex-wrap gap-1.5 font-mono text-[12px]">
-      {events.map(([e, dot]) => (
-        <li key={e} className="flex items-center gap-1.5 rounded-full border border-ink/10 px-2.5 py-1 text-ink/70">
-          <span className={cn("size-1.5 rounded-full", dot)} />
-          {e}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function PodFlow() {
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-      <pre className="flex-1 rounded-2xl bg-ink p-3.5 font-mono text-[11.5px] leading-relaxed text-white/80">
-        {`"metadata": {
-  "source_id": "bakery-site",
-  "campaign_id": "spring-launch"
-}`}
-      </pre>
-      <span className="self-center font-mono text-ink/30 sm:rotate-0">→</span>
-      <div className="flex flex-1 flex-col gap-1.5">
-        {[
-          ["bakery-site", "12 domains"],
-          ["florist-site", "8 domains"],
-        ].map(([p, n], i) => (
-          <div key={p} className={cn("flex items-center justify-between rounded-xl border px-3 py-2 text-[13px]", i === 0 ? "border-air-blue/40 bg-air-blue/[0.06]" : "border-ink/10")}>
-            <span className="flex items-center gap-2 font-medium text-ink">
-              <BoxesIcon className="size-3.5 text-air-blue" /> {p}
-            </span>
-            <span className="text-ink/45">{n}</span>
-          </div>
-        ))}
       </div>
-    </div>
-  );
-}
-
-function ThreadMini() {
-  const rows = [
-    ["First email", "Mon", "out"],
-    ["Follow-up 1", "Wed", "out"],
-    ["Follow-up 2", "Fri", "out"],
-    ["Reply", "Fri", "in"],
-  ];
-  return (
-    <ol className="relative space-y-2 pl-5">
-      <span className="absolute top-2 bottom-2 left-[5px] w-px bg-ink/15" aria-hidden />
-      {rows.map(([label, day, dir]) => (
-        <li key={label} className="relative flex items-center justify-between text-[13px]">
-          <span className={cn("absolute -left-5 size-[11px] rounded-full border-2 border-white", dir === "in" ? "bg-air-red" : "bg-ink/30")} />
-          <span className={cn(dir === "in" ? "font-semibold text-air-red" : "text-ink/75")}>{label}</span>
-          <span className="text-ink/40">{day}</span>
-        </li>
-      ))}
-    </ol>
+    </Spotlight>
   );
 }
 
@@ -220,18 +114,7 @@ function Product() {
           <EventList />
         </Tile>
         <Tile className="md:col-span-4" icon={ShieldCheckIcon} title="Reputation guarded" text="Bounces and complaints suppress the address before your next send. Each organization sends through its own isolated SES tenant, under daily and per-second limits you control.">
-          <div className="grid gap-2 sm:grid-cols-3">
-            {[
-              ["Hard bounce", "Suppressed"],
-              ["Complaint", "Suppressed"],
-              ["Rate limit", "429 + Retry-After"],
-            ].map(([k, v]) => (
-              <div key={k} className="rounded-2xl bg-paper p-3">
-                <p className="text-[12px] text-ink/45">{k}</p>
-                <p className="mt-1 font-semiwide text-[15px] font-semibold tracking-tight text-ink">{v}</p>
-              </div>
-            ))}
-          </div>
+          <Guardrails />
         </Tile>
       </div>
     </Section>
@@ -259,7 +142,6 @@ function Mcp() {
   return (
     <Section id="mcp" className="relative overflow-hidden bg-night py-24 sm:py-32">
       <div className="pointer-events-none absolute -top-40 right-[-10%] size-[520px] rounded-full bg-air-blue/25 blur-[120px]" aria-hidden />
-      <div className="pointer-events-none absolute bottom-[-30%] left-[-10%] size-[420px] rounded-full bg-air-red/15 blur-[120px]" aria-hidden />
       <div className="relative grid items-center gap-14 lg:grid-cols-2">
         <div>
           <Heading
@@ -267,21 +149,14 @@ function Mcp() {
             title="Works inside the AI you already use."
             lead="Point Claude, ChatGPT, Cursor or any MCP client at RabbitMail and your assistant can create inboxes, send, read replies and tidy your data with the same API key."
           />
-          <ul className="mt-8 flex flex-wrap gap-2">
-            {TOOLS.map((t) => (
-              <li key={t} className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-1 font-mono text-[12px] text-white/75">
-                {t}
-              </li>
-            ))}
-            <li className="rounded-full px-3 py-1 text-[12px] text-white/45">+27 more</li>
-          </ul>
+          <ToolChips tools={TOOLS} more={27} />
           <a href={AGENT_DOC_URL} className="mt-8 inline-flex items-center gap-1.5 text-[15px] font-medium text-[#aebcff] hover:underline">
             Guide for agents: metadata and pods <ArrowUpRightIcon className="size-4" />
           </a>
         </div>
-        <div className="rounded-3xl border border-white/10 bg-white/[0.04] p-2 backdrop-blur">
+        <Spotlight tilt={4} tone="dark" className="rounded-3xl border border-white/10 bg-white/[0.04] p-2 backdrop-blur">
           <div className="flex items-center gap-2 px-3 py-2 text-[12px] text-white/45">
-            <span className="airmail size-3 rounded-sm" aria-hidden /> mcp.json
+            <span className="size-2 rounded-full bg-air-blue" aria-hidden /> mcp.json
           </div>
           <pre className="overflow-x-auto rounded-2xl bg-black/30 p-5 font-mono text-[13px] leading-relaxed text-white/85">
             <code>
@@ -298,7 +173,7 @@ function Mcp() {
 }`}
             </code>
           </pre>
-        </div>
+        </Spotlight>
       </div>
     </Section>
   );
@@ -319,9 +194,12 @@ function Boundaries() {
         <Heading title="Autonomy, with boundaries." lead="Agents can send on their own. You decide how far they can go." />
         <dl className="grid gap-x-10 gap-y-10 sm:grid-cols-2">
           {items.map(([Icon, t, d]) => (
-            <div key={t}>
+            <div key={t} className="group">
               <dt className="flex items-center gap-2.5 font-semiwide text-[18px] font-semibold tracking-tight text-ink">
-                <Icon className="size-5 text-air-blue" /> {t}
+                <span className="flex size-9 items-center justify-center rounded-xl bg-air-blue/[0.08] text-air-blue transition-all duration-300 group-hover:scale-110 group-hover:bg-air-blue group-hover:text-white">
+                  <Icon className="size-[18px]" />
+                </span>
+                {t}
               </dt>
               <dd className="mt-2 text-[15px] leading-relaxed text-ink/60">{d}</dd>
             </div>
@@ -369,25 +247,30 @@ function Faq() {
 function FinalCta() {
   return (
     <Section className="py-24 sm:py-32">
-      <div className="airmail airmail-move rounded-[34px] p-2">
-        <div className="relative overflow-hidden rounded-[28px] bg-white px-6 py-16 text-center sm:px-12 sm:py-24">
-          <div className="paper-grain pointer-events-none absolute inset-0 opacity-60" aria-hidden />
+      <Spotlight tone="dark" className="overflow-hidden rounded-[32px] bg-night">
+        <div className="relative px-6 py-20 text-center sm:px-12 sm:py-28">
+          <div className="pointer-events-none absolute -top-48 left-1/2 size-[560px] -translate-x-1/2 rounded-full bg-air-blue/30 blur-[130px]" aria-hidden />
           <div className="relative">
-            <h2 className="mx-auto max-w-3xl font-wide text-[clamp(2.4rem,6vw,4.8rem)] leading-[0.95] font-extrabold tracking-[-0.035em] text-ink">
-              Your agents are ready to write back.
-            </h2>
-            <p className="mx-auto mt-5 max-w-lg text-[17px] text-ink/60">Set up a domain, create an inbox and send your first email in a few minutes.</p>
-            <div className="mt-9 flex flex-wrap justify-center gap-3">
-              <Link href="/signup" className="rounded-2xl bg-ink px-7 py-4 text-[16px] font-semibold text-white transition-transform hover:-translate-y-0.5 active:scale-[0.97]">
-                Start free
-              </Link>
-              <a href="mailto:hello@rabbitmail.io" className="rounded-2xl border border-ink/15 bg-white px-7 py-4 text-[16px] font-medium text-ink hover:border-ink/30">
-                Talk to us
-              </a>
+            <RevealText
+              text="Your agents are ready to write back."
+              className="font-wide mx-auto max-w-3xl text-[clamp(2.4rem,6vw,4.6rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-white"
+            />
+            <p className="mx-auto mt-6 max-w-lg text-[17px] text-white/65">Set up a domain, create an inbox and send your first email in a few minutes.</p>
+            <div className="mt-10 flex flex-wrap justify-center gap-3">
+              <Magnetic>
+                <Link href="/signup" className="rounded-xl bg-white px-7 py-4 text-[16px] font-semibold text-ink transition-transform active:scale-[0.97]">
+                  Start free
+                </Link>
+              </Magnetic>
+              <Magnetic>
+                <a href="mailto:hello@rabbitmail.io" className="rounded-xl border border-white/20 px-7 py-4 text-[16px] font-medium text-white transition-colors hover:border-white/45">
+                  Talk to us
+                </a>
+              </Magnetic>
             </div>
           </div>
         </div>
-      </div>
+      </Spotlight>
     </Section>
   );
 }
@@ -423,7 +306,7 @@ function Footer() {
       <div className="mx-auto mt-14 flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t border-ink/10 pt-6 text-[13px] text-ink/45">
         <span>© 2026 RabbitMail</span>
         <span className="flex items-center gap-2">
-          <span className="airmail h-2 w-8 rounded-full" aria-hidden /> rabbitmail.io
+          rabbitmail.io
         </span>
       </div>
     </footer>

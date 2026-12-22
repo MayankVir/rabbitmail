@@ -6,6 +6,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
 import { CornerDownRightIcon, ReplyIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Spotlight } from "./interactions";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -16,7 +17,7 @@ function Code({ file, children }: { file: string; children: React.ReactNode }) {
     <div className="flex h-full flex-col overflow-hidden rounded-2xl bg-ink text-white shadow-[0_40px_80px_-40px_rgba(13,19,33,0.7)]">
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-3 text-[12px] text-white/45">
         <span>{file}</span>
-        <span className="airmail h-1.5 w-10 rounded-full" aria-hidden />
+        <span className="flex gap-1.5" aria-hidden><span className="size-2 rounded-full bg-white/15" /><span className="size-2 rounded-full bg-white/15" /><span className="size-2 rounded-full bg-white/15" /></span>
       </div>
       <pre className="flex-1 overflow-x-auto p-5 font-mono text-[13px] leading-[1.75] text-white/85 sm:p-6">{children}</pre>
     </div>
@@ -164,10 +165,10 @@ export function Story() {
         <div className="story-stage flex h-svh items-center px-8">
           <div className="mx-auto grid w-full max-w-7xl grid-cols-[0.85fr_1.15fr] items-center gap-16">
             <div>
-              <h2 className="font-wide text-[clamp(2.4rem,4.2vw,3.9rem)] leading-[0.95] font-extrabold tracking-[-0.035em] text-ink">The life of one email.</h2>
+              <h2 className="font-wide text-[clamp(2.4rem,4.2vw,3.9rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-ink">The life of one email.</h2>
               <ol className="relative mt-12 space-y-7 pl-10">
                 <span className="absolute top-1 bottom-1 left-[13px] w-[3px] rounded-full bg-ink/10" aria-hidden />
-                <span className="story-rail airmail absolute top-1 bottom-1 left-[13px] w-[3px] origin-top scale-y-0 rounded-full" aria-hidden />
+                <span className="story-rail absolute bg-air-blue top-1 bottom-1 left-[13px] w-[3px] origin-top scale-y-0 rounded-full" aria-hidden />
                 {STEPS.map((s, i) => (
                   <li key={s.title} className="relative">
                     <span
@@ -186,18 +187,18 @@ export function Story() {
                 ))}
               </ol>
             </div>
-            <div className="relative h-[480px]">
+            <Spotlight tilt={4} className="h-[480px] rounded-2xl">
               {STEPS.map(({ title, Panel }) => (
                 <div key={title} className="story-panel absolute inset-0">
                   <Panel />
                 </div>
               ))}
-            </div>
+            </Spotlight>
           </div>
         </div>
       ) : (
         <div className="mx-auto max-w-3xl px-5 py-24 sm:px-8">
-          <h2 className="font-wide text-[clamp(2.2rem,8vw,3.4rem)] leading-[0.95] font-extrabold tracking-[-0.035em] text-ink">The life of one email.</h2>
+          <h2 className="font-wide text-[clamp(2.2rem,8vw,3.4rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-ink">The life of one email.</h2>
           <ol className="mt-12 space-y-14">
             {STEPS.map(({ title, text, Panel }, i) => (
               <li key={title}>

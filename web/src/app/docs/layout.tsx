@@ -27,7 +27,6 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
             </Link>
           </div>
         </div>
-        <div className="airmail h-[3px]" aria-hidden />
       </header>
       {children}
     </div>
