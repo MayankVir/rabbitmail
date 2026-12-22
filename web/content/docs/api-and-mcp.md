@@ -265,11 +265,14 @@ Roles per organization: **owner** (everything), **admin** (everything except cha
 | `POST /v0/members` `{username, role}` | Add an existing user. |
 | `PATCH /v0/members/{user_id}` `{role}` / `DELETE /v0/members/{user_id}` | Change a role or remove. The last owner cannot be removed. |
 
+<!-- internal -->
 A **superadmin** can open every organization and call the `/admin` routes with their session, as well as
 with the `RM_ADMIN_TOKEN`: `GET /admin/organizations` (all orgs with counts), `PATCH /admin/organizations/{id}`
 `{name?, plan?, contact_email?}`, `POST /admin/organizations/{id}/suspend`, `DELETE /admin/organizations/{id}`
 (only when it has no domains, inboxes or messages), `GET /admin/users`, and
 `POST /admin/users` `{username, password, email?, is_superadmin?, organization_id?, role?}`.
+
+<!-- /internal -->
 
 ## MCP
 
@@ -402,7 +405,7 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `move_domain` | `POST /v0/domains/{domain_id}/move` |
 | `sync_metadata` | `POST /v0/metadata/sync` |
 
-`add_domain`, `add_domains_bulk`, `create_inbox`, `create_pod`, `send_message` and `reply_to_message` accept `metadata`. `list_threads` and `list_all_messages` accept `pod_id`, `campaign_id`, `lead_email` and a `metadata` object, which matches top-level keys exactly. `list_threads` also accepts `replied` and `followups`. See [Pods and metadata](#pods-and-metadata). The guide to give an agent is [metadata-for-agents.md](metadata-for-agents.md).
+`add_domain`, `add_domains_bulk`, `create_inbox`, `create_pod`, `send_message` and `reply_to_message` accept `metadata`. `list_threads` and `list_all_messages` accept `pod_id`, `campaign_id`, `lead_email` and a `metadata` object, which matches top-level keys exactly. `list_threads` also accepts `replied` and `followups`. See [Pods and metadata](#pods-and-metadata). The guide to give an agent is [the agent guide](metadata-for-agents.md).
 
 `list_api_keys` returns the key id and prefix, never the secret. `rotate_api_key` returns a new secret once and the old secret stops working immediately.
 
@@ -423,6 +426,7 @@ Every organization is on a plan, and each plan has these limits. Where a limit i
 
 Out of the box the `enterprise` plan allows 40,000 emails a day, 10 emails a second, 100 domains and 50 inboxes per domain. The other plans are lower. These are our own limits, set below the Amazon SES account quotas, which are shared by everyone.
 
+<!-- internal -->
 The platform operator changes them in the console under **Configuration**, or with the admin token (this is not available to organization API keys):
 
 ```bash
@@ -436,6 +440,8 @@ curl -sS -X PATCH https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlight
 ```
 
 `PATCH` takes only the fields you send. `null` means no limit. Changes apply at once and are stored in the `plan_limits` table. Lowering a limit never deletes anything that exists already. It only blocks new ones.
+
+<!-- /internal -->
 
 ## Errors
 

@@ -13,10 +13,10 @@ export { Logo };
 
 
 const LINKS = [
-  { href: "#product", label: "Product" },
-  { href: "#developers", label: "Developers" },
-  { href: "#mcp", label: "MCP" },
-  { href: "#faq", label: "FAQ" },
+  { href: "/#product", label: "Product" },
+  { href: "/#developers", label: "Developers" },
+  { href: "/#mcp", label: "MCP" },
+  { href: "/#faq", label: "FAQ" },
   { href: DOCS_URL, label: "Docs" },
 ];
 
