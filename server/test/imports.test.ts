@@ -65,6 +65,7 @@ function fakeAgentMail() {
     ],
   };
   const calls: string[] = [];
+  const extraInboxes: any[] = [];
   const fetch = (async (url: string, init: any) => {
     const u = new URL(String(url));
     calls.push(`${u.pathname}${u.search}`);
@@ -104,6 +105,7 @@ function fakeAgentMail() {
       return pageOf("inboxes", [
         { inbox_id: "support@acme.example", email: "support@acme.example", pod_id: "am-p1", display_name: "Acme Support <support@acme.example>", metadata: { team: "cx" } },
         { inbox_id: "bot@agentmail.to", email: "bot@agentmail.to", pod_id: "am-p1" },
+        ...extraInboxes,
       ]);
     }
     if (p[1] === "inboxes") {
@@ -130,7 +132,7 @@ function fakeAgentMail() {
     }
     return json({ message: `no route ${u.pathname}` }, 404);
   }) as unknown as typeof globalThis.fetch;
-  return { messages, calls, fetch };
+  return { messages, calls, fetch, extraInboxes };
 }
 
 async function drain() {
@@ -233,6 +235,52 @@ describe("AgentMail import", () => {
     const done = await h.call("POST", `/v0/imports/${id}/finish`, { key });
     expect(done.body.key_stored).toBe(false);
     expect((await h.call("POST", `/v0/imports/${id}/sync`, { key })).status).toBe(400);
+  });
+
+  it("refuses an account that doesn't fit the plan, and a catch-up copies the full history of inboxes added later", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const free = await h.newOrg("Small", "free");
+    // free: 1 domain, 3 inboxes. Already one domain here, so the AgentMail domain doesn't fit.
+    await h.call("POST", "/v0/domains", { key: free.key, body: { domain: "own.example", inbox_count: 0 } });
+    const refused = await h.call("POST", "/v0/imports", { key: free.key, body: { api_key: KEY } });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe("limit_exceeded");
+    expect(refused.body.message).toContain("2 custom domains (plan allows 1)");
+
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    expect(start.body.report.source_counts).toMatchObject({ domains: 1, inboxes: 2, new_domains: 1, new_inboxes: 2 });
+    await drain();
+    const id = start.body.import_id;
+
+    // A new inbox appears at AgentMail with old mail; the catch-up copies all of it, not just recent mail.
+    am.extraInboxes.push({ inbox_id: "sales@acme.example", email: "sales@acme.example", pod_id: "am-p1" });
+    am.messages["sales@acme.example"] = [
+      {
+        message_id: "am-s1", thread_id: "am-ts1", labels: ["sent"], timestamp: "2024-01-01T00:00:00Z", from: "sales@acme.example", to: ["old@client.test"], subject: "Old deal",
+        raw: eml({ id: "s1@acme.example", date: "Mon, 01 Jan 2024 00:00:00 +0000", from: "sales@acme.example", to: "old@client.test", subject: "Old deal", text: "hi" }),
+      },
+    ];
+    expect((await h.call("POST", `/v0/imports/${id}/sync`, { key })).status).toBe(200);
+    await drain();
+    const imp = (await h.call("GET", `/v0/imports/${id}`, { key })).body;
+    expect(imp.inboxes.find((i: any) => i.inbox_id === "sales@acme.example")).toMatchObject({ status: "done", imported: 1 });
+    expect(imp.report.verification.ok).toBe(true);
+  });
+
+  it("explains inboxes whose domain couldn't be added and does not report them as verified", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const other = await h.newOrg("Other", "enterprise");
+    await h.call("POST", "/v0/domains", { key: other.key, body: { domain: "acme.example", inbox_count: 0 } });
+    const { key } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    await drain();
+    const imp = (await h.call("GET", `/v0/imports/${start.body.import_id}`, { key })).body;
+    expect(imp.report.domains[0]).toMatchObject({ domain: "acme.example", ok: false });
+    expect(imp.report.inboxes.failed[0].error).toBe("Not created: acme.example wasn't added (registered by another RabbitMail organization)");
+    expect(imp.report.verification).toMatchObject({ ok: false, domains_failed: 1, inboxes_failed: 1 });
   });
 
   it("pauses on a revoked key and resumes with a new one", async () => {

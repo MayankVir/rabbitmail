@@ -69,7 +69,20 @@ interface ImportJob {
     webhooks?: { url: string; ok: boolean; webhook_id?: string; was_enabled?: boolean; dropped_event_types?: string[]; error?: string }[];
     api_keys_to_recreate?: { name: string | null; prefix: string | null }[];
     notes?: string[];
-    verification?: { ok: boolean; inboxes: number; inboxes_ok: number; listed: number; imported: number; existing: number; failed: number; drafts: number; checked_at: string };
+    verification?: {
+      ok: boolean;
+      inboxes: number;
+      inboxes_ok: number;
+      listed: number;
+      imported: number;
+      existing: number;
+      failed: number;
+      drafts: number;
+      domains_failed?: number;
+      inboxes_failed?: number;
+      checked_at: string;
+    };
+    source_counts?: { domains: number; inboxes: number };
   };
   inboxes?: ImportInbox[];
   created_at: string;
@@ -355,7 +368,13 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
           <span>
             {v.ok
               ? `Verified: all ${v.listed.toLocaleString()} messages across ${v.inboxes} inboxes are here.`
-              : `${v.inboxes_ok} of ${v.inboxes} inboxes match exactly. ${v.failed} messages could not be copied: see the failures below, then run a catch-up to retry.`}
+              : [
+                  v.domains_failed ? `${v.domains_failed} domain${v.domains_failed > 1 ? "s" : ""} and ${v.inboxes_failed ?? 0} inbox${v.inboxes_failed === 1 ? "" : "es"} could not be added, so their mail was not copied.` : v.inboxes_failed ? `${v.inboxes_failed} inbox${v.inboxes_failed > 1 ? "es" : ""} could not be added, so their mail was not copied.` : "",
+                  v.failed ? `${v.failed} messages could not be copied.` : "",
+                  `${v.inboxes_ok} of ${v.inboxes} copied inboxes match exactly. Fix the causes below (often the plan limits), then click Catch up: it adds what is missing, with full history.`,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
           </span>
         </div>
       )}
@@ -384,12 +403,18 @@ function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
             {(r.inboxes?.readdressed ?? []).length > 0 && (
               <li className="pt-1 text-xs text-muted-foreground">AgentMail owns its own domain, so these inboxes moved to ours with their full history.</li>
             )}
-            {(r.inboxes?.failed ?? []).map((x) => (
-              <li key={x.inbox} className="text-xs text-destructive">
-                <Mono>{x.inbox}</Mono>: {x.error}
-              </li>
-            ))}
           </Section>
+          {(r.inboxes?.failed ?? []).length > 0 && (
+            <Section title={`Inboxes not created (${r.inboxes!.failed.length})`} empty="">
+              {r.inboxes!.failed.slice(0, 200).map((x) => (
+                <li key={x.inbox} className="flex justify-between gap-3 text-xs">
+                  <Mono>{x.inbox}</Mono>
+                  <span className="text-right text-destructive">{x.error}</span>
+                </li>
+              ))}
+              {r.inboxes!.failed.length > 200 && <li className="text-xs text-muted-foreground">…and {r.inboxes!.failed.length - 200} more</li>}
+            </Section>
+          )}
           <Section title="Webhooks (switched off)" empty="No webhooks.">
             {(r.webhooks ?? []).map((w) => (
               <li key={w.url} className="text-xs">

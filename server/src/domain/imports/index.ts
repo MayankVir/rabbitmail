@@ -9,12 +9,14 @@
  */
 import type { Services } from "../../lib/services";
 import { type Auth, requireOrgKey } from "../auth";
-import { badRequest, conflict, notFound } from "../../lib/errors";
+import { badRequest, conflict, forbidden, notFound } from "../../lib/errors";
+import { domainOf } from "../../lib/addresses";
+import { planOf } from "../orgs";
 import { isUuid } from "../../lib/ids";
 import { parse, z } from "../../lib/validate";
-import { seal } from "../../lib/secretBox";
+import { open, seal } from "../../lib/secretBox";
 import { agentmail, AGENTMAIL_BASES, SourceError, SourceRateLimited } from "./agentmail";
-import { SOURCE, type ImportRow } from "./engine";
+import { isAgentMailDomain, SOURCE, type ImportOptions, type ImportRow } from "./engine";
 
 export { runImports } from "./engine";
 
@@ -116,6 +118,59 @@ async function checkKey(s: Services, base: string, key: string) {
   }
 }
 
+/**
+ * Before copying anything: does the AgentMail account fit this organization's plan? An import that
+ * would stop halfway (domains refused, their inboxes skipped) is refused upfront with the numbers.
+ */
+async function preflight(s: Services, a: Auth, base: string, key: string, options: ImportOptions = {}) {
+  const am = agentmail(s, base, key);
+  let domains, inboxes;
+  try {
+    [domains, inboxes] = await Promise.all([am.domains().catch(() => []), am.inboxes()]);
+  } catch (e) {
+    if (e instanceof SourceError || e instanceof SourceRateLimited) throw badRequest(`Could not read the AgentMail account: ${e.message}`);
+    throw e;
+  }
+  const wanted = options.inboxes?.length ? new Set(options.inboxes.map((x) => x.toLowerCase())) : null;
+  const picked = inboxes.filter((i) => !wanted || wanted.has((i.email ?? i.inbox_id).toLowerCase()) || wanted.has(i.inbox_id.toLowerCase()));
+  const orgDomains = new Set(
+    (await s.db.query<{ name: string }>("SELECT name FROM domains WHERE org_id = $1::uuid", [a.orgId])).map((d) => d.name),
+  );
+  const orgAddresses = new Set(
+    (await s.db.query<{ address: string }>("SELECT address FROM inboxes WHERE org_id = $1::uuid", [a.orgId])).map((i) => i.address),
+  );
+  const newDomains = domains.filter((d) => !orgDomains.has(d.domain.toLowerCase())).length;
+  const perDomain = new Map<string, number>();
+  let newInboxes = 0;
+  for (const i of picked) {
+    const email = (i.email ?? i.inbox_id).toLowerCase();
+    if (orgAddresses.has(email)) continue;
+    newInboxes++;
+    const d = domainOf(email);
+    if (!isAgentMailDomain(d)) perDomain.set(d, (perDomain.get(d) ?? 0) + 1);
+  }
+  const plan = planOf(s, a.org.plan);
+  const c = (await s.db.one<{ d: number; i: number }>(
+    "SELECT (SELECT count(*) FROM domains WHERE org_id = $1::uuid)::int AS d, (SELECT count(*) FROM inboxes WHERE org_id = $1::uuid)::int AS i",
+    [a.orgId],
+  ))!;
+  const busiest = Math.max(0, ...perDomain.values());
+  const over: string[] = [];
+  if (plan.domains !== null && c.d + newDomains > plan.domains) over.push(`${c.d + newDomains} custom domains (plan allows ${plan.domains})`);
+  if (plan.inboxes !== null && c.i + newInboxes > plan.inboxes) over.push(`${c.i + newInboxes} inboxes (plan allows ${plan.inboxes})`);
+  if (plan.inboxesPerDomain !== null && busiest > plan.inboxesPerDomain) over.push(`${busiest} inboxes on one domain (plan allows ${plan.inboxesPerDomain})`);
+  const counts = { domains: domains.length, inboxes: picked.length, new_domains: newDomains, new_inboxes: newInboxes, busiest_domain_inboxes: busiest };
+  if (over.length) {
+    throw forbidden(
+      "limit_exceeded",
+      `This AgentMail account doesn't fit the ${a.org.plan} plan: it needs ${over.join(", ")}.`,
+      "Upgrade the plan, or import fewer inboxes with options.inboxes, then start again.",
+      { needed: counts, plan: a.org.plan },
+    );
+  }
+  return counts;
+}
+
 export async function startImport(s: Services, a: Auth, body: unknown) {
   requireOrgKey(a);
   const input = parse(StartImport, body);
@@ -124,10 +179,11 @@ export async function startImport(s: Services, a: Auth, body: unknown) {
   const base = input.region === "eu" ? AGENTMAIL_BASES[1] : AGENTMAIL_BASES[0];
   const key = input.api_key.trim();
   await checkKey(s, base, key);
+  const counts = await preflight(s, a, base, key, input.options ?? {});
   const r = await s.db.one<ImportRow>(
-    `INSERT INTO imports (org_id, source, api_base, secret_enc, key_hint, options, created_by)
-     VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7) RETURNING *`,
-    [a.orgId, SOURCE, base, seal(key), key.slice(-4), input.options ?? {}, a.user?.username ?? a.keyId],
+    `INSERT INTO imports (org_id, source, api_base, secret_enc, key_hint, options, created_by, report)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb) RETURNING *`,
+    [a.orgId, SOURCE, base, seal(key), key.slice(-4), input.options ?? {}, a.user?.username ?? a.keyId, { source_counts: counts }],
   );
   return { status: 201, body: serialize(r!, []) };
 }
@@ -173,6 +229,7 @@ export async function syncImport(s: Services, a: Auth, id: string, body: unknown
   if (r.status !== "completed") throw conflict("invalid_state", `Only a completed import can be synced (this one is ${r.status})`);
   if (!input?.api_key && !r.secret_enc) throw badRequest("api_key is required: the stored key was removed");
   if (input?.api_key) await checkKey(s, r.api_base, input.api_key.trim());
+  await preflight(s, a, r.api_base, input?.api_key?.trim() ?? open(r.secret_enc!), r.options ?? {});
   await s.db.exec(
     `UPDATE imports SET status = 'running', phase = 'setup', sync_after = coalesce(finished_at, started_at), sync_count = sync_count + 1,
             started_at = now(), finished_at = NULL, error = NULL, next_run_at = NULL,

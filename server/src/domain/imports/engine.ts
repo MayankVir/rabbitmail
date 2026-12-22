@@ -71,6 +71,8 @@ interface Ctx {
   imp: ImportRow;
   am: AgentMailClient;
   deadline: number;
+  /** Domains that failed in this setup run → why. */
+  domainErrors?: Map<string, string>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -228,6 +230,8 @@ async function setup(ctx: Ctx) {
   // Custom domains. They start pending here: DNS has to point at us before they send or receive.
   const domains = await am.domains().catch(optional);
   const domainReport: Record<string, unknown>[] = [];
+  const domainErrors = new Map<string, string>();
+  ctx.domainErrors = domainErrors;
   for (const d of domains ?? []) {
     const name = d.domain.toLowerCase();
     let target = await mapGet(s.db, imp.org_id, "domain", d.domain_id);
@@ -235,6 +239,7 @@ async function setup(ctx: Ctx) {
       const mine = await s.db.one<{ id: string; org_id: string | null }>("SELECT id, org_id FROM domains WHERE name = $1", [name]);
       if (mine && mine.org_id !== imp.org_id) {
         domainReport.push({ domain: name, ok: false, error: "Registered by another RabbitMail organization" });
+        domainErrors.set(name, "registered by another RabbitMail organization");
         continue;
       }
       try {
@@ -250,6 +255,7 @@ async function setup(ctx: Ctx) {
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
         domainReport.push({ domain: name, ok: false, error: e.message });
+        domainErrors.set(name, e.message.replace(/\.$/, ""));
         continue;
       }
       await mapPut(s.db, imp, "domain", d.domain_id, target!);
@@ -386,7 +392,11 @@ async function importInbox(
   const own = ourDomains.get(domain);
   let address = email;
   if (!own) {
-    if (!s.config.sharedDomain) throw new ApiError(422, "no_shared_domain", `${email} is on AgentMail's domain and no shared domain is configured`);
+    if (!isAgentMailDomain(domain)) {
+      const why = ctx.domainErrors?.get(domain);
+      throw new ApiError(409, "domain_not_imported", `Not created: ${domain} wasn't added${why ? ` (${why})` : ""}`);
+    }
+    if (!s.config.sharedDomain) throw new ApiError(422, "no_shared_domain", `${email} is on AgentMail's own domain and RabbitMail has no shared domain yet`);
     address = await freeSharedAddress(s, email.slice(0, email.lastIndexOf("@")));
   }
   const existing = await s.db.one<{ id: string; org_id: string; address: string }>("SELECT id, org_id, address FROM inboxes WHERE address = $1", [address]);
@@ -398,6 +408,11 @@ async function importInbox(
   if (limit !== null) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = $1::uuid", [imp.org_id]);
     if (c!.n >= limit) throw new ApiError(403, "limit_exceeded", `Your plan allows ${limit} inboxes`);
+  }
+  const perDomain = planOf(s, a.org.plan).inboxesPerDomain;
+  if (own && perDomain !== null) {
+    const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE domain_id = $1::uuid", [own.id]);
+    if (c!.n >= perDomain) throw new ApiError(403, "limit_exceeded", `Your plan allows ${perDomain} inboxes per domain`);
   }
   const name = ib.display_name ? parseDisplayName(ib.display_name) : null;
   const row = await s.db.one<{ id: string }>(
@@ -414,6 +429,11 @@ async function importInbox(
     ],
   );
   return { id: row!.id, address, created: true };
+}
+
+/** AgentMail's own sending domains: inboxes there can't keep their address. */
+export function isAgentMailDomain(domain: string) {
+  return /(^|\.)agentmail\.(to|eu|dev|cc|io)$/.test(domain);
 }
 
 function parseDisplayName(v: string) {
@@ -443,6 +463,7 @@ interface ItemRow {
   address: string | null;
   status: string;
   page_token: string | null;
+  history_complete: boolean;
   failures: { source_id: string; error: string }[];
 }
 
@@ -476,7 +497,8 @@ async function historyStep(ctx: Ctx): Promise<boolean> {
   }
 
   if (item.status === "messages") {
-    const after = imp.sync_after ? new Date(Date.parse(imp.sync_after) - SYNC_MARGIN_MS).toISOString() : null;
+    // Catch-up runs list only recent mail, except for inboxes whose full history was never copied.
+    const after = imp.sync_after && item.history_complete ? new Date(Date.parse(imp.sync_after) - SYNC_MARGIN_MS).toISOString() : null;
     const page = await am.messagesPage(item.source_inbox_id, item.page_token, after);
     const tally = { listed: page.items.length, imported: 0, existing: 0, failed: 0, bytes: 0 };
     const failures: { source_id: string; error: string }[] = [];
@@ -501,6 +523,7 @@ async function historyStep(ctx: Ctx): Promise<boolean> {
     await s.db.exec(
       `UPDATE import_inboxes SET listed = listed + $3, imported = imported + $4, existing = existing + $5, failed = failed + $6,
               bytes = bytes + $7::bigint, page_token = $8, status = $9,
+              history_complete = history_complete OR $8::text IS NULL,
               failures = (SELECT coalesce(jsonb_agg(f), '[]'::jsonb) FROM (
                 SELECT f FROM jsonb_array_elements(failures || $10::jsonb) f LIMIT ${MAX_FAILURES_KEPT}) x),
               updated_at = now()
@@ -859,12 +882,17 @@ async function verify(ctx: Ctx) {
     "SELECT count(*)::int AS n FROM import_id_map WHERE org_id = $1::uuid AND source = $2 AND kind = 'message'",
     [imp.org_id, SOURCE],
   );
+  const rep = (await s.db.one<{ report: Record<string, any> }>("SELECT report FROM imports WHERE id = $1::uuid", [imp.id]))!.report ?? {};
+  const domainsFailed = (rep.domains ?? []).filter((d: any) => !d.ok).length;
+  const inboxesFailed = (rep.inboxes?.failed ?? []).length;
   await report(s, imp, {
     verification: {
       ...totals,
       bytes: Number(totals.bytes),
       messages_mapped: stored!.n,
-      ok: totals.failed === 0 && totals.inboxes_ok === totals.inboxes,
+      domains_failed: domainsFailed,
+      inboxes_failed: inboxesFailed,
+      ok: totals.failed === 0 && totals.inboxes_ok === totals.inboxes && domainsFailed === 0 && inboxesFailed === 0,
       checked_at: s.now().toISOString(),
     },
   });
