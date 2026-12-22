@@ -27,7 +27,7 @@ export const useReducedMotion = () =>
 /* ---------------- background grid of agents and people ---------------- */
 
 const COLS = 20;
-const ROWS = 9;
+const ROWS = 18; // enough 68px rows for tall screens; extra rows are clipped
 
 function IconGrid() {
   const reduced = useReducedMotion();
@@ -78,8 +78,8 @@ function IconGrid() {
     <div
       ref={ref}
       aria-hidden
-      className="pointer-events-none absolute inset-x-0 top-0 grid h-[620px] [mask-image:radial-gradient(ellipse_75%_70%_at_50%_30%,transparent_18%,black_55%,transparent_92%)]"
-      style={{ gridTemplateColumns: `repeat(${COLS}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${ROWS}, minmax(0, 1fr))` }}
+      className="pointer-events-none absolute inset-0 grid content-start overflow-hidden [mask-image:radial-gradient(ellipse_70%_55%_at_50%_40%,transparent_20%,black_62%,rgba(0,0,0,0.35)_100%)]"
+      style={{ gridTemplateColumns: `repeat(${COLS}, minmax(0, 1fr))`, gridAutoRows: "68px" }}
     >
       {Array.from({ length: COLS * ROWS }, (_, i) => {
         const agent = (i * 7 + Math.floor(i / COLS)) % 3 !== 0;
@@ -259,12 +259,12 @@ export function HeroStage({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <section ref={root} className="relative overflow-hidden bg-night text-white" aria-label="RabbitMail">
+    <section ref={root} className="relative flex min-h-svh flex-col overflow-hidden bg-night text-white" aria-label="RabbitMail">
       <IconGrid />
       <Horizon />
       <div className="pointer-events-none absolute top-[-30%] left-1/2 size-[900px] -translate-x-1/2 rounded-full bg-air-blue/[0.14] blur-[160px]" aria-hidden />
 
-      <div className="relative mx-auto max-w-6xl px-5 pt-28 sm:px-8 sm:pt-36">
+      <div className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-5 pt-28 pb-10 sm:px-8 sm:pt-32">
         <div className="grid items-end gap-8 lg:grid-cols-[1.25fr_1fr] lg:gap-16">
           <h1 className="font-wide text-[clamp(2.6rem,6vw,5.4rem)] leading-[1.02] font-semibold tracking-[-0.035em]">
             <span className="block overflow-hidden pb-[0.06em]"><span className="hero-line block">Inboxes for</span></span>
@@ -290,7 +290,7 @@ export function HeroStage({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <div className="hero-piece relative mt-14 flex justify-center pb-24 sm:mt-16 sm:pb-28">{children}</div>
+        <div className="hero-piece relative mt-14 flex justify-center pb-16 sm:mt-[clamp(4rem,9vh,8rem)] sm:pb-20">{children}</div>
       </div>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-night to-transparent" aria-hidden />
     </section>
