@@ -91,7 +91,7 @@ export function Hero() {
           <span className="block overflow-hidden pb-[0.06em]"><span className="hero-line block">own inbox.</span></span>
         </h1>
         <p className="hero-fade mt-7 max-w-[34rem] text-[18px] leading-relaxed text-white/70">
-          RabbitMail is the email API for AI agents. Create real inboxes on your own domains, send and follow up, and get every reply back as a webhook.
+          RabbitMail gives AI agents real inboxes on your own domains. Each inbox has its own address and threads, and tells your agent the moment someone replies.
         </p>
         <div className="hero-fade mt-9 flex flex-wrap items-center gap-3">
           <Magnetic>

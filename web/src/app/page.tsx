@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { Landing } from "@/components/landing/landing";
 
 export const metadata: Metadata = {
-  title: "RabbitMail: email inboxes for AI agents",
+  title: "RabbitMail: inboxes for AI agents",
   description:
-    "Create real inboxes on your own domains, send and follow up, and get every reply as a webhook. REST API and MCP server for AI agents.",
+    "Agentic inboxes on your own domains. Each AI agent gets its own address, threads and replies as webhooks. REST API and MCP server.",
   openGraph: {
-    title: "RabbitMail: email inboxes for AI agents",
+    title: "RabbitMail: inboxes for AI agents",
     description: "Give every agent its own inbox. Send, receive and follow up on your own domains.",
     url: "https://rabbitmail.io",
     siteName: "RabbitMail",

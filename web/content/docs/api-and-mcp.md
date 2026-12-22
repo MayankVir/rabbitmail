@@ -2,7 +2,7 @@
 
 Base URL: `https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com`
 
-The API runs on AWS Lightsail with a PostgreSQL database on Amazon RDS, in `ap-south-1`. Mail is sent and received through Amazon SES. Every domain is your own: there is no shared domain, so every inbox is created on a domain you registered and verified.
+Every domain is your own: there is no shared domain, so every inbox is created on a domain you registered and verified.
 
 Every call except `GET /health` needs an API key. The key is shown once, when it is created. It looks like `rm_...`.
 
@@ -19,7 +19,7 @@ Every call except `GET /health` needs an API key. The key is shown once, when it
 
 A send that is repeated with the same `Idempotency-Key` and the same body returns the first response and does not send again. The same key with a different body is rejected. The key is forgotten after 24 hours. A `429` or a `5xx` frees the key so the same request can be retried.
 
-When the server is over its request limit it responds `429` and sets `Retry-After` to a number of seconds. Wait that long, then send the same request again. Sends have their own per-second limit, set by your plan (see Limits). Over it, the API returns `429` with `code: "send_rate_exceeded"` and `Retry-After`, and nothing is sent or queued. Behind that, the Amazon SES account allows about 14 sends per second for all customers together. Above that, SES refuses the call and the API also returns `429`.
+When the server is over its request limit it responds `429` and sets `Retry-After` to a number of seconds. Wait that long, then send the same request again. Sends have their own per-second limit, set by your plan (see Limits). Over it, the API returns `429` with `code: "send_rate_exceeded"` and `Retry-After`, and nothing is sent or queued. Behind that, a platform-wide send rate is shared by all customers. Above it, the API also returns `429`.
 
 ## REST
 
@@ -66,7 +66,7 @@ curl -sS -X POST https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlights
   -H "Authorization: Bearer $RABBITMAIL_API_KEY"
 ```
 
-`publish-dns` writes the records into the Spaceship zone. `verify` asks SES and DNS whether they are live. `status` becomes `verified` only after DKIM and the receive MX both succeed.
+`publish-dns` writes the records into the Spaceship zone. `verify` checks whether they are live. `status` becomes `verified` only after DKIM and the receive MX both succeed.
 
 ### Create an inbox
 
@@ -162,7 +162,7 @@ curl -sS https://rabbitmail-api.yv9fzxzadwptp.ap-south-1.cs.amazonlightsail.com/
 
 Permanent bounces on a domain are warned at 3%, 3.5%, 4%, and 4.5%. Sending from that domain stops at 5%. Receiving continues.
 
-Each warning is an email sent through SES **from `alerts@` on the domain that crossed the threshold**, for example `alerts@mail.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
+Each warning is an email sent **from `alerts@` on the domain that crossed the threshold**, for example `alerts@mail.example.com`. No inbox is created for that address, and it does not appear in your inbox list. The alert goes to the email on the API key that registered the domain, or to the organization's contact email if the key has none. Use an address outside the domain. If neither email is set, no alert is sent and the server only logs it.
 
 ## Pods and metadata
 
@@ -225,7 +225,7 @@ curl -sS -X POST $RABBITMAIL_API/v0/metadata/sync \
   -d '{"items":[
     {"type":"domain",  "domain":"amber.myselfjenna.me", "metadata":{"source_id":"jenna-site"}},
     {"type":"inbox",   "address":"jane@amber.myselfjenna.me", "metadata":{"persona":"Jane"}},
-    {"type":"message", "rfc_message_id":"<...@ap-south-1.amazonses.com>", "metadata":{"step":2}},
+    {"type":"message", "rfc_message_id":"<...@mail.example.com>", "metadata":{"step":2}},
     {"type":"thread",  "id":"THREAD_ID", "metadata":{"stage":"interested"}},
     {"type":"lead",    "lead_email":"x@acme.com", "metadata":{"campaign_id":"spring-launch"}},
     {"type":"pod",     "source_id":"jenna-site", "metadata":{"owner":"kushal"}}
@@ -424,7 +424,7 @@ Every organization is on a plan, and each plan has these limits. Where a limit i
 | `pods` | Pods | `403 limit_exceeded` |
 | `apiRps` | API requests per second | `429 rate_limited` |
 
-Out of the box the `enterprise` plan allows 40,000 emails a day, 10 emails a second, 100 domains and 50 inboxes per domain. The other plans are lower. These are our own limits, set below the Amazon SES account quotas, which are shared by everyone.
+Out of the box the `enterprise` plan allows 40,000 emails a day, 10 emails a second, 100 domains and 50 inboxes per domain. The other plans are lower. These are our own limits, set below the platform-wide sending quotas, which are shared by everyone.
 
 <!-- internal -->
 The platform operator changes them in the console under **Configuration**, or with the admin token (this is not available to organization API keys):

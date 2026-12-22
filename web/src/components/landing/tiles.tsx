@@ -142,9 +142,9 @@ export function DnsList() {
   const reduced = useReduced();
   const [checked, setDone] = useState(0);
   const rows = [
-    ["MX", "Receiving", "inbound-smtp.ap-south-1.amazonaws.com"],
-    ["TXT", "SPF", "v=spf1 include:amazonses.com ~all"],
-    ["CNAME", "DKIM × 3", "…dkim.amazonses.com"],
+    ["MX", "Receiving", "10 inbound.your-domain.com"],
+    ["TXT", "SPF", "v=spf1 include:… ~all"],
+    ["CNAME", "DKIM × 3", "…._domainkey.your-domain.com"],
     ["TXT", "DMARC", "v=DMARC1; p=none"],
   ];
   useEffect(() => {

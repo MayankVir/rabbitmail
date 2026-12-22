@@ -165,7 +165,7 @@ export function Story() {
         <div className="story-stage flex h-svh items-center px-8">
           <div className="mx-auto grid w-full max-w-7xl grid-cols-[0.85fr_1.15fr] items-center gap-16">
             <div>
-              <h2 className="font-wide text-[clamp(2.4rem,4.2vw,3.9rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-ink">The life of one email.</h2>
+              <h2 className="font-wide text-[clamp(2.4rem,4.2vw,3.9rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-ink">One inbox, one conversation.</h2>
               <ol className="relative mt-12 space-y-7 pl-10">
                 <span className="absolute top-1 bottom-1 left-[13px] w-[3px] rounded-full bg-ink/10" aria-hidden />
                 <span className="story-rail absolute bg-air-blue top-1 bottom-1 left-[13px] w-[3px] origin-top scale-y-0 rounded-full" aria-hidden />
@@ -198,7 +198,7 @@ export function Story() {
         </div>
       ) : (
         <div className="mx-auto max-w-3xl px-5 py-24 sm:px-8">
-          <h2 className="font-wide text-[clamp(2.2rem,8vw,3.4rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-ink">The life of one email.</h2>
+          <h2 className="font-wide text-[clamp(2.2rem,8vw,3.4rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-ink">One inbox, one conversation.</h2>
           <ol className="mt-12 space-y-14">
             {STEPS.map(({ title, text, Panel }, i) => (
               <li key={title}>

@@ -105,7 +105,7 @@ export default function ConfigurationPage() {
     <div className="space-y-6">
       <PageHeader
         title="Configuration"
-        description="Limits for each plan. Leave a box empty for no limit. These are our own limits, kept below the Amazon SES account quotas."
+        description="Limits for each plan. Leave a box empty for no limit. These are our own limits, kept below the platform-wide sending quotas."
         actions={
           plans ? (
             <Button size="sm" disabled={!dirtyPlans.length || saving} onClick={save}>
@@ -193,7 +193,7 @@ export default function ConfigurationPage() {
             </div>
             <ul className="mt-4 space-y-1 text-xs text-muted-foreground">
               <li>Changes apply immediately to new requests. Nothing already created is removed if you lower a limit.</li>
-              <li>Amazon SES caps the whole account at its own daily and per-second quotas, shared by every organization, whatever is set here.</li>
+              <li>The platform has its own daily and per-second sending quotas, shared by every organization, whatever is set here.</li>
               <li>Move an organization between plans on the All organizations page.</li>
             </ul>
           </CardContent>

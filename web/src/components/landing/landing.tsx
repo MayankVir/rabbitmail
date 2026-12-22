@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   ArrowUpRightIcon,
+  BanIcon,
   BoxesIcon,
   GlobeIcon,
   KeyRoundIcon,
@@ -94,8 +95,8 @@ function Product() {
   return (
     <Section id="product" className="bg-paper py-24 sm:py-32">
       <Heading
-        title="Everything an agent needs to hold a conversation over email."
-        lead="Inboxes, domains, threads and events in one API, with sending limits and reputation checks that keep your domains healthy."
+        title="Everything an agentic inbox needs."
+        lead="Inboxes, domains, threads and events in one API. Each inbox remembers every conversation, and limits and reputation checks keep your domains healthy."
       />
       <div className="mt-14 grid gap-4 md:grid-cols-6">
         <Tile className="md:col-span-4" icon={MessagesSquareIcon} title="Inboxes by the thousand" text="Create inboxes on any domain you own, named or random, one at a time or in bulk with the domain. Each one sends and receives on its own address.">
@@ -113,7 +114,7 @@ function Product() {
         <Tile className="md:col-span-2" icon={WebhookIcon} title="An event for everything" text="Signed webhooks with your pod and your own metadata on every payload.">
           <EventList />
         </Tile>
-        <Tile className="md:col-span-4" icon={ShieldCheckIcon} title="Reputation guarded" text="Bounces and complaints suppress the address before your next send. Each organization sends through its own isolated SES tenant, under daily and per-second limits you control.">
+        <Tile className="md:col-span-4" icon={ShieldCheckIcon} title="Reputation guarded" text="Bounces and complaints suppress the address before your next send. Each organization is isolated from every other, under daily and per-second limits you control.">
           <Guardrails />
         </Tile>
       </div>
@@ -206,6 +207,17 @@ function Boundaries() {
           ))}
         </dl>
       </div>
+      <div className="group mt-16 flex flex-col gap-5 rounded-[28px] border border-air-red/20 bg-air-red/[0.04] p-7 transition-colors duration-300 hover:border-air-red/40 sm:flex-row sm:items-center sm:p-9">
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-air-red/10 text-air-red transition-transform duration-300 group-hover:-rotate-12">
+          <BanIcon className="size-6" />
+        </span>
+        <div>
+          <p className="font-semiwide text-[20px] font-semibold tracking-tight text-ink">No cold email. Ever.</p>
+          <p className="mt-1.5 max-w-3xl text-[15px] leading-relaxed text-ink/65">
+            RabbitMail is for inboxes people expect to hear from: support, onboarding, scheduling and replies to people who wrote first. We don&apos;t support or allow cold emailing or unsolicited bulk mail.
+          </p>
+        </div>
+      </div>
     </Section>
   );
 }
@@ -216,7 +228,8 @@ const FAQ = [
   ["Do I need my own domain?", "Yes. Every inbox lives on a domain you own, so replies come back to you and the reputation is yours. Add the domain and we give you every DNS record. We can publish them for you and verify them automatically."],
   ["How do replies reach my agent?", "Each reply is stored in its thread and sent to your webhook as message.received, with the thread, the sender and your metadata. You can also listen on a WebSocket or read threads with the API."],
   ["Can I send follow-ups in the same thread?", "Yes. Pass the thread_id when you send. RabbitMail sets In-Reply-To and the Re: subject, and counts follow-ups before the first reply."],
-  ["What stops an agent from hurting my domains?", "Bounced and complaining addresses are suppressed automatically, every organization sends through its own SES tenant, and daily and per-second limits cap how much goes out."],
+  ["What stops an agent from hurting my domains?", "Bounced and complaining addresses are suppressed automatically, every organization is isolated from the others, and daily and per-second limits cap how much goes out."],
+  ["Can I use RabbitMail for cold email?", "No. We don't support or allow cold emailing. RabbitMail gives agents inboxes for conversations people expect: support, onboarding, scheduling, replies to people who wrote first. Unsolicited bulk sending is against our terms."],
   ["Does it work with Claude or ChatGPT?", "Yes. RabbitMail has an MCP server with 39 tools. Add the URL and your API key to any MCP client."],
   ["What is a pod?", "A group of domains and inboxes for one website, client or product. Pods are created from the metadata you send, so you never manage them by hand."],
 ];
@@ -255,7 +268,7 @@ function FinalCta() {
               text="Your agents are ready to write back."
               className="font-wide mx-auto max-w-3xl text-[clamp(2.4rem,6vw,4.6rem)] leading-[1.04] font-semibold tracking-[-0.03em] text-white"
             />
-            <p className="mx-auto mt-6 max-w-lg text-[17px] text-white/65">Set up a domain, create an inbox and send your first email in a few minutes.</p>
+            <p className="mx-auto mt-6 max-w-lg text-[17px] text-white/65">Verify a domain and give your first agent its own inbox in a few minutes.</p>
             <div className="mt-10 flex flex-wrap justify-center gap-3">
               <Magnetic>
                 <Link href="/signup" className="rounded-xl bg-white px-7 py-4 text-[16px] font-semibold text-ink transition-transform active:scale-[0.97]">
@@ -286,7 +299,7 @@ function Footer() {
       <div className="mx-auto grid max-w-6xl gap-10 md:grid-cols-[1.4fr_repeat(3,1fr)]">
         <div>
           <Logo />
-          <p className="mt-4 max-w-xs text-[14px] leading-relaxed text-ink/55">Email inboxes for AI agents. Send, receive and follow up on your own domains.</p>
+          <p className="mt-4 max-w-xs text-[14px] leading-relaxed text-ink/55">Agentic inboxes on your own domains. Built for conversations, never for cold email.</p>
         </div>
         {cols.map(([title, links]) => (
           <div key={title}>
@@ -313,12 +326,12 @@ function Footer() {
   );
 }
 
-export function Landing() {
+export function Landing({ hero }: { hero?: React.ReactNode }) {
   return (
     <div className={cn("min-h-screen bg-[#fbfbfc] font-body text-ink antialiased selection:bg-air-blue selection:text-white")}>
       <Nav />
       <main>
-        <Hero />
+        {hero ?? <Hero />}
         <Story />
         <Developers />
         <Product />
