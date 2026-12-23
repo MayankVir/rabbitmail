@@ -19,6 +19,7 @@ export const LIMIT_FIELDS = [
   ["inboxesPerDomain", "inboxes_per_domain"],
   ["pods", "pods"],
   ["apiRps", "api_rps"],
+  ["storageGb", "storage_gb"],
 ] as const satisfies readonly (readonly [keyof Plan, string])[];
 
 const count = z.number().int().min(0).max(100_000_000).nullable();
@@ -31,6 +32,7 @@ const PlanInput = z.object({
   inboxesPerDomain: count,
   pods: count,
   apiRps: z.number().int().min(1).max(100_000),
+  storageGb: count,
 });
 const UpdateLimits = z.object({ plans: z.record(z.string(), PlanInput.partial()) });
 

@@ -28,6 +28,7 @@ const FIELDS: { key: Field; label: string; hint: string; required?: boolean }[] 
   { key: "inboxesPerDomain", label: "Inboxes / domain", hint: "On any single domain" },
   { key: "pods", label: "Pods", hint: "Per organization" },
   { key: "apiRps", label: "API requests / second", hint: "Per organization. Required", required: true },
+  { key: "storageGb", label: "Storage (GB)", hint: "Stored mail. Over it, sends are refused" },
 ];
 
 const toDraft = (plans: PlanLimits[]): Draft =>

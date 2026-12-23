@@ -48,6 +48,7 @@ import { listActivity, queryEvents, queryRates, queryUsage, resolveScope } from 
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
 import { handleSnsPost } from "../domain/sns";
+import { adminBilling, cancel, cancelScheduledChange, checkout, getBilling, handleDodoWebhook, portal, refresh, resume, syncCatalog } from "../domain/billing";
 import { publishDomainDns } from "../domain/spaceship";
 import {
   addMember,
@@ -194,6 +195,7 @@ export function buildRouter(): Router {
 
   r.public("GET", "/health", async () => ({ ok: true }));
   r.public("POST", "/", async (c) => handleSnsPost(c.s, c.json));
+  r.public("POST", "/webhooks/dodo", async (c) => handleDodoWebhook(c.s, c.req.headers, c.req.body));
 
   /* ---------------- MCP server (JSON-RPC over HTTP, same API key) ---------------- */
   r.post("/mcp", mcpHandler(() => r));
@@ -231,6 +233,8 @@ export function buildRouter(): Router {
   // Plan limits are platform settings, so they are admin-token only. An org key must never change its own limits.
   r.admin("GET", "/admin/limits", async (c) => listLimits(c.s));
   r.admin("PATCH", "/admin/limits", async (c) => updateLimits(c.s, c.json));
+  r.admin("GET", "/admin/billing", async (c) => adminBilling(c.s));
+  r.admin("POST", "/admin/billing/sync", async (c) => syncCatalog(c.s, { force: true }));
 
   /* ---------------- console sign-in ---------------- */
   r.public("GET", "/auth/config", async () => ({ signup: signupEnabled() }));
@@ -250,6 +254,13 @@ export function buildRouter(): Router {
     const b = (c.json ?? {}) as any;
     return updateOrganization(c.s, c.auth.orgId, { name: b.name, contact_email: b.contact_email });
   });
+  r.get("/v0/billing", (c) => getBilling(c.s, c.auth));
+  r.post("/v0/billing/checkout", (c) => checkout(c.s, c.auth, c.json));
+  r.post("/v0/billing/cancel", (c) => cancel(c.s, c.auth));
+  r.post("/v0/billing/resume", (c) => resume(c.s, c.auth));
+  r.delete("/v0/billing/scheduled-change", (c) => cancelScheduledChange(c.s, c.auth));
+  r.post("/v0/billing/portal", (c) => portal(c.s, c.auth));
+  r.post("/v0/billing/refresh", (c) => refresh(c.s, c.auth, c.json));
   r.get("/v0/members", (c) => listMembers(c.s, c.auth));
   r.post("/v0/members", (c) => addMember(c.s, c.auth, c.json));
   r.patch("/v0/members/:user", (c) => updateMember(c.s, c.auth, c.params.user, c.json));

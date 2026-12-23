@@ -435,8 +435,32 @@ Every organization is on a plan, and each plan has these limits. Where a limit i
 | `inboxesPerDomain` | Inboxes on one domain | `403 limit_exceeded` |
 | `pods` | Pods | `403 limit_exceeded` |
 | `apiRps` | API requests per second | `429 rate_limited` |
+| `storageGb` | Stored mail, in GB. Mail keeps arriving when it is full; sending stops | `403 storage_limit_exceeded` |
 
-Out of the box the `enterprise` plan allows 40,000 emails a day, 10 emails a second, 100 domains and 50 inboxes per domain. The other plans are lower. These are our own limits, set below the platform-wide sending quotas, which are shared by everyone.
+| Plan | Price | Inboxes | Domains | Emails | Storage |
+|---|---|---|---|---|---|
+| Starter | $12 / month | 100 | 25 | 20,000 a month, up to 1,000 a day | 25 GB |
+| Pro | $24 / month | 250 | 50 | 50,000 a month, up to 2,500 a day | 50 GB |
+| Business | $49 / month | 500 | 100 | 100,000 a month, up to 5,000 a day | 100 GB |
+| Startup | $149 / month | Unlimited | 150 | 10,000 a day, no monthly cap | 200 GB |
+| Enterprise | Custom | Unlimited | By agreement | By agreement | By agreement |
+
+Receiving is unlimited on every plan. Add-ons raise a paid plan's limits: **extra sends** ($1 a month: 1,000 more emails a month and 100 more a day), **extra domain** ($1 a month) and **extra storage** ($2 a month for 50 GB). New organizations start with a small free allowance. Change your plan and add-ons in the console under **Billing**.
+
+## Billing
+
+Owners and admins manage billing in the console under **Billing**, or with these routes. Payment happens on a hosted checkout page; card details never reach RabbitMail.
+
+| Route | |
+|---|---|
+| `GET /v0/billing` | Plan, limits with add-ons, usage (inboxes, domains, emails today and this month, storage), the subscription, and the plans and add-ons on sale. |
+| `POST /v0/billing/checkout` `{plan, addons?}` | Without a subscription, returns `{checkout_url}`: send the customer there to pay. With one, changes it: a dearer plan or more add-ons apply at once and the difference is charged for the rest of the month; a cheaper one applies at the next bill. `addons` is like `{"sends": 2, "domains": 1, "storage": 0}`. |
+| `POST /v0/billing/cancel` / `POST /v0/billing/resume` | Stop at the end of the paid month, or keep the plan after all. At the end the organization moves to the free allowance; nothing is deleted. |
+| `DELETE /v0/billing/scheduled-change` | Keep the current plan instead of a downgrade that is waiting for the next bill. |
+| `POST /v0/billing/portal` | Returns `{url}` for invoices and the card on file. |
+| `POST /v0/billing/refresh` `{subscription_id?}` | Re-read the subscription now. The console calls it on return from checkout. |
+
+If a renewal payment fails, the plan stays for 7 days while the card is updated, then the organization moves to the free allowance.
 
 <!-- internal -->
 The platform operator changes them in the console under **Configuration**, or with the admin token (this is not available to organization API keys):

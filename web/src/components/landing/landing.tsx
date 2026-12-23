@@ -19,6 +19,7 @@ import { HeroStack } from "./hero-stack";
 import { Story } from "./story";
 import { CodeTabs } from "./code-tabs";
 import { Magnetic, RevealText, Spotlight } from "./interactions";
+import { Pricing } from "./pricing";
 import { DnsList, EventList, Guardrails, InboxField, PodFlow, ThreadMini, ToolChips } from "./tiles";
 
 
@@ -288,10 +289,10 @@ function FinalCta() {
   );
 }
 
-function Footer() {
+export function Footer() {
   const cols = [
-    ["Product", [["Inboxes", "#product"], ["Domains", "#product"], ["Pods", "#product"], ["MCP", "#mcp"]]],
-    ["Developers", [["API docs", DOCS_URL], ["Agent guide", AGENT_DOC_URL], ["Quickstart", "#developers"]]],
+    ["Product", [["Inboxes", "/#product"], ["Domains", "/#product"], ["Pricing", "/pricing"], ["MCP", "/#mcp"]]],
+    ["Developers", [["API docs", DOCS_URL], ["Agent guide", AGENT_DOC_URL], ["Quickstart", "/#developers"]]],
     ["Account", [["Log in", "/login"], ["Sign up", "/signup"], ["Contact", "mailto:hello@rabbitmail.cc"]]],
   ] as const;
   return (
@@ -337,6 +338,7 @@ export function Landing() {
         <Product />
         <Mcp />
         <Boundaries />
+        <Pricing className="bg-[#fbfbfc]" />
         <Faq />
         <FinalCta />
       </main>

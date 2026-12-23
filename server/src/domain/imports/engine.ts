@@ -503,12 +503,12 @@ async function importInbox(
     }
     return { id: existing.id, address, created: false };
   }
-  const limit = planOf(s, a.org.plan).inboxes;
+  const limit = planOf(s, a.org).inboxes;
   if (limit !== null) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = ANY($1::uuid[])", [[imp.org_id, ctx.target]]);
     if (c!.n >= limit) throw new ApiError(403, "limit_exceeded", `Your plan allows ${limit} inboxes`);
   }
-  const perDomain = planOf(s, a.org.plan).inboxesPerDomain;
+  const perDomain = planOf(s, a.org).inboxesPerDomain;
   if (own && perDomain !== null) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE domain_id = $1::uuid", [own.id]);
     if (c!.n >= perDomain) throw new ApiError(403, "limit_exceeded", `Your plan allows ${perDomain} inboxes per domain`);

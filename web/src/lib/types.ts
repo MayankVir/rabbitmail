@@ -8,6 +8,8 @@ export interface PlanLimitValues {
   domains: number | null;
   pods: number | null;
   apiRps: number;
+  /** Stored mail, in GB. */
+  storageGb: number | null;
 }
 
 export interface PlanLimits extends PlanLimitValues {
@@ -305,3 +307,28 @@ export const WEBHOOK_EVENT_TYPES = [
   "domain.reputation_alert",
   "domain.suspended",
 ] as const;
+
+export type AddonKey = "sends" | "domains" | "storage";
+
+export interface Billing {
+  plan: string;
+  /** False when our team manages the plan (enterprise). */
+  self_serve: boolean;
+  /** False until payments are set up on the server. */
+  available: boolean;
+  limits: PlanLimitValues;
+  usage: { inboxes: number; domains: number; pods: number; sends_today: number; sends_month: number; storage_bytes: number };
+  subscription: {
+    status: string | null;
+    plan: string | null;
+    addons: Partial<Record<AddonKey, number>>;
+    monthly_cents: number | null;
+    current_period_end: string | null;
+    cancel_at_period_end: boolean;
+    scheduled_change: { plan: string | null; addons: Partial<Record<AddonKey, number>>; effective_at: string | null } | null;
+    grace_ends_at: string | null;
+  } | null;
+  plans: { plan: string; name: string; price_cents: number; limits: PlanLimitValues }[];
+  addons: { key: AddonKey; name: string; description: string; price_cents: number; max: number }[];
+  free_limits: PlanLimitValues;
+}

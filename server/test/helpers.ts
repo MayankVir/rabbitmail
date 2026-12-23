@@ -68,6 +68,7 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
       sesMessageIdDomain: "ap-south-1.amazonses.com",
       sesTenantsEnabled: false,
       plans: structuredClone(opts.plans ?? DEFAULT_PLANS),
+      billing: null,
       reputation: { windowHours: 24, bounce: { minSent: 10, rate: 0.2 }, complaint: { minSent: 10, rate: 0.05 } },
       domainReputation: {
         windowHours: 168,

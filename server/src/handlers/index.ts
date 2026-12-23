@@ -16,6 +16,7 @@ import { purgeIdempotencyKeys } from "../domain/idempotency";
 import { runImports } from "../domain/imports";
 import { migrate } from "../lib/db";
 import { wsConnect, wsDisconnect, wsMessage } from "../domain/websocket";
+import { billingSweep } from "../domain/billing";
 
 const router = buildRouter();
 
@@ -93,6 +94,7 @@ export async function cron(event: { task?: string }) {
     await run("reputation", () => evaluateActiveOrgs(s));
     await run("domainReputation", () => evaluateActiveDomains(s));
     await run("imports", () => runImports(s, { budgetMs: 30_000 }));
+    await run("billing", () => billingSweep(s));
   }
   s.log("info", "cron", { task: event?.task ?? "minute", ...out });
   return out;

@@ -2,9 +2,13 @@ import type { Services } from "../lib/services";
 import type { Auth, OrgRow } from "./auth";
 import { badRequest, notFound } from "../lib/errors";
 import { newApiKey } from "../lib/ids";
+import type { Plan } from "../lib/services";
+import { withAddons } from "./billing/catalog";
 
-export function planOf(s: Services, plan: string) {
-  return s.config.plans[plan] ?? s.config.plans.free;
+/** An organization's limits: its plan's, plus any add-ons it pays for. Pass a plan name for the bare plan. */
+export function planOf(s: Services, org: string | Pick<OrgRow, "plan" | "billing_addons">): Plan {
+  if (typeof org === "string") return s.config.plans[org] ?? s.config.plans.free;
+  return withAddons(s.config.plans[org.plan] ?? s.config.plans.free, org.billing_addons);
 }
 
 export function serializeOrg(s: Services, o: OrgRow, counts?: Record<string, number>) {
@@ -12,7 +16,7 @@ export function serializeOrg(s: Services, o: OrgRow, counts?: Record<string, num
     organization_id: o.id,
     name: o.name,
     plan: o.plan,
-    limits: planOf(s, o.plan),
+    limits: planOf(s, o),
     suspended_at: o.suspended_at,
     suspended_reason: o.suspended_reason,
     contact_email: o.contact_email ?? null,

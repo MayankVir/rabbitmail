@@ -1,4 +1,5 @@
 import type { Db } from "./db";
+import { dodoConfig, type DodoConfig } from "../domain/billing/dodo";
 
 /** Object storage for raw MIME, parsed bodies and attachments. */
 export interface Blob {
@@ -101,6 +102,8 @@ export interface Plan {
   domains: number | null;
   pods: number | null;
   apiRps: number;
+  /** Stored mail, in GB. */
+  storageGb: number | null;
 }
 
 export interface Config {
@@ -114,6 +117,8 @@ export interface Config {
   sesMessageIdDomain: string;
   sesTenantsEnabled: boolean;
   plans: Record<string, Plan>;
+  /** Dodo Payments; null when RM_DODO_API_KEY is not set. */
+  billing: DodoConfig | null;
   /** Our own suspension thresholds, kept below SES's account-level review rates (5% / 0.1%). */
   reputation: {
     windowHours: number;
@@ -153,10 +158,14 @@ export interface Services {
 
 /** First-start defaults. After that the plan_limits table is the source of truth (see domain/limits.ts). */
 export const DEFAULT_PLANS: Record<string, Plan> = {
-  free: { dailySend: 100, monthlySend: 3000, sendPerSecond: null, inboxes: 3, inboxesPerDomain: 5, domains: 1, pods: 1, apiRps: 20 },
-  developer: { dailySend: 1000, monthlySend: 10000, sendPerSecond: null, inboxes: 10, inboxesPerDomain: 5, domains: 10, pods: 10, apiRps: 50 },
-  startup: { dailySend: 15000, monthlySend: 150000, sendPerSecond: null, inboxes: 150, inboxesPerDomain: 5, domains: 150, pods: 150, apiRps: 200 },
-  enterprise: { dailySend: 40000, monthlySend: null, sendPerSecond: 10, inboxes: null, inboxesPerDomain: 50, domains: 100, pods: null, apiRps: 1000 },
+  free: { dailySend: 100, monthlySend: 3000, sendPerSecond: null, inboxes: 5, inboxesPerDomain: 5, domains: 1, pods: 1, apiRps: 20, storageGb: 3 },
+  starter: { dailySend: 1000, monthlySend: 20000, sendPerSecond: null, inboxes: 100, inboxesPerDomain: 5, domains: 25, pods: 100, apiRps: 50, storageGb: 25 },
+  pro: { dailySend: 2500, monthlySend: 50000, sendPerSecond: null, inboxes: 250, inboxesPerDomain: 5, domains: 50, pods: 250, apiRps: 100, storageGb: 50 },
+  business: { dailySend: 5000, monthlySend: 100000, sendPerSecond: null, inboxes: 500, inboxesPerDomain: 5, domains: 100, pods: 500, apiRps: 150, storageGb: 100 },
+  startup: { dailySend: 10000, monthlySend: null, sendPerSecond: null, inboxes: null, inboxesPerDomain: 5, domains: 150, pods: null, apiRps: 200, storageGb: 200 },
+  enterprise: { dailySend: 40000, monthlySend: null, sendPerSecond: 10, inboxes: null, inboxesPerDomain: 50, domains: 100, pods: null, apiRps: 1000, storageGb: null },
+  /** Legacy: replaced by starter. Kept for organizations already on it. */
+  developer: { dailySend: 1000, monthlySend: 10000, sendPerSecond: null, inboxes: 10, inboxesPerDomain: 5, domains: 10, pods: 10, apiRps: 50, storageGb: 25 },
 };
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
@@ -171,6 +180,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       env.RM_SES_MESSAGE_ID_DOMAIN ?? (region === "us-east-1" ? "email.amazonses.com" : `${region}.amazonses.com`),
     sesTenantsEnabled: env.RM_SES_TENANTS === "true",
     plans: structuredClone(DEFAULT_PLANS),
+    billing: dodoConfig(env),
     reputation: {
       windowHours: Number(env.RM_REP_WINDOW_HOURS ?? 24),
       bounce: { minSent: Number(env.RM_REP_BOUNCE_MIN_SENT ?? 100), rate: Number(env.RM_REP_BOUNCE_RATE ?? 0.04) },

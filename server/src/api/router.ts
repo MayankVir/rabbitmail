@@ -159,7 +159,7 @@ export class Router {
         }
       } else if (best.route.kind === "api") {
         auth = await authenticate(s, req.headers["authorization"], req.headers["x-org-id"]);
-        const plan = planOf(s, auth.org.plan);
+        const plan = planOf(s, auth.org);
         const rl = await s.limiter.hit(`org:${auth.orgId}`, plan.apiRps, 1);
         if (!rl.allowed) {
           headers["retry-after"] = String(rl.retryAfterSec);

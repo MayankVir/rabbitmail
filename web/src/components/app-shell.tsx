@@ -13,6 +13,7 @@ import {
   Building2Icon,
   CheckIcon,
   ChevronsUpDownIcon,
+  CreditCardIcon,
   CrownIcon,
   PlusIcon,
   UsersIcon,
@@ -56,6 +57,7 @@ const NAV: { href: string; label: string; icon: typeof MailOpenIcon; access: Acc
   { href: "/pods", label: "Pods", icon: BoxesIcon, access: "all" },
   { href: "/migrate", label: "Migrate", icon: ArrowRightLeftIcon, access: "manager" },
   { href: "/settings", label: "Organization", icon: UsersIcon, access: "all" },
+  { href: "/billing", label: "Billing", icon: CreditCardIcon, access: "manager" },
   { href: "/admin", label: "All organizations", icon: CrownIcon, access: "superadmin" },
   { href: "/configuration", label: "Plan limits", icon: SettingsIcon, access: "superadmin" },
 ];

@@ -240,10 +240,10 @@ async function createDomainFromInput(s: Services, a: Auth, input: CreateDomainIn
   if (s.config.sharedDomain && input.domain.toLowerCase() === s.config.sharedDomain) {
     throw conflict("domain_exists", `${input.domain} is the shared domain`);
   }
-  const plan = planOf(s, a.org.plan);
+  const plan = planOf(s, a.org);
   if (plan.domains !== null) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM domains WHERE org_id = $1::uuid", [a.orgId]);
-    if (c!.n >= plan.domains) throw forbidden("limit_exceeded", `Your plan allows ${plan.domains} custom domains`, "Upgrade your plan.");
+    if (c!.n >= plan.domains) throw forbidden("limit_exceeded", `Your plan allows ${plan.domains} custom domains`, "Upgrade your plan or add more on the Billing page.");
   }
   const perDomain = plan.inboxesPerDomain;
   // Unnamed default: 5 inboxes, or fewer if the plan allows fewer per domain.
@@ -255,7 +255,7 @@ async function createDomainFromInput(s: Services, a: Auth, input: CreateDomainIn
   if (plan.inboxes !== null && inboxCount > 0) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = $1::uuid", [a.orgId]);
     if (c!.n + inboxCount > plan.inboxes) {
-      throw forbidden("limit_exceeded", `Your plan allows ${plan.inboxes} inboxes`, "Upgrade your plan or pass a smaller inbox_count.");
+      throw forbidden("limit_exceeded", `Your plan allows ${plan.inboxes} inboxes`, "Upgrade your plan on the Billing page, or pass a smaller inbox_count.");
     }
   }
   // Without an explicit pod, metadata decides it: its source key, else the domain's root.

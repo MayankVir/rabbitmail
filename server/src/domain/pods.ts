@@ -66,10 +66,10 @@ export async function createPod(s: Services, a: Auth, body: unknown) {
     const p = await upsertPod(s, s.db, a.orgId, a.org.plan, key, input.name, input.metadata);
     return { status: existing ? 200 : 201, body: serialize(p) };
   }
-  const limit = planOf(s, a.org.plan).pods;
+  const limit = planOf(s, a.org).pods;
   if (limit !== null) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM pods WHERE org_id = $1::uuid", [a.orgId]);
-    if (c!.n >= limit) throw forbidden("limit_exceeded", `Your plan allows ${limit} pods`, "Upgrade your plan or delete a pod.");
+    if (c!.n >= limit) throw forbidden("limit_exceeded", `Your plan allows ${limit} pods`, "Upgrade your plan on the Billing page, or delete a pod.");
   }
   const p = await s.db.one(
     "INSERT INTO pods (org_id, name, metadata) VALUES ($1::uuid, $2, $3::jsonb) RETURNING *",

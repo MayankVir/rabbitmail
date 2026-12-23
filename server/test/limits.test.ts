@@ -24,7 +24,7 @@ describe("configurable plan limits", () => {
 
     const r = await h.call("GET", "/admin/limits", { headers: admin });
     expect(r.status).toBe(200);
-    expect(r.body.plans.map((p: any) => p.plan)).toEqual(["free", "developer", "startup", "enterprise"]);
+    expect(r.body.plans.map((p: any) => p.plan)).toEqual(["free", "starter", "pro", "business", "startup", "enterprise", "developer"]);
     expect(r.body.plans.find((p: any) => p.plan === "enterprise")).toMatchObject({
       dailySend: 40000,
       sendPerSecond: 10,
@@ -37,7 +37,7 @@ describe("configurable plan limits", () => {
   it("saves changes, applies them at once, and keeps them across a restart", async () => {
     const r = await patch({ startup: { dailySend: 123, sendPerSecond: 7, inboxesPerDomain: 9, domains: null } });
     expect(r.status).toBe(200);
-    expect(r.body.plans.find((p: any) => p.plan === "startup")).toMatchObject({ dailySend: 123, sendPerSecond: 7, inboxesPerDomain: 9, domains: null, monthlySend: 150000 });
+    expect(r.body.plans.find((p: any) => p.plan === "startup")).toMatchObject({ dailySend: 123, sendPerSecond: 7, inboxesPerDomain: 9, domains: null, monthlySend: null });
     expect((await h.newOrg("Later", "startup")).key).toBeTruthy();
     const org = await h.call("GET", "/v0/organizations", { key: (await h.newOrg("Again", "startup")).key });
     expect(org.body.limits).toMatchObject({ dailySend: 123, sendPerSecond: 7, inboxesPerDomain: 9 });
@@ -55,7 +55,7 @@ describe("configurable plan limits", () => {
     expect((await patch({ startup: { dailySend: -1 } })).status).toBe(400);
     expect((await patch({ startup: { apiRps: 0 } })).status).toBe(400);
     expect((await patch({ startup: { dailySend: 1.5 } })).status).toBe(400);
-    expect((await patch({ startup: { nonsense: 1 } as any })).body.plans?.find((p: any) => p.plan === "startup")).toMatchObject({ dailySend: 15000 });
+    expect((await patch({ startup: { nonsense: 1 } as any })).body.plans?.find((p: any) => p.plan === "startup")).toMatchObject({ dailySend: 10000 });
     expect(h.s.config.plans.startup).toEqual(DEFAULT_PLANS.startup);
   });
 });

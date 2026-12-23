@@ -28,6 +28,7 @@ import { snapshotUsage } from "../domain/metrics";
 import { loadPlanLimits } from "../domain/limits";
 import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
 import { runImports } from "../domain/imports";
+import { billingSweep } from "../domain/billing";
 
 loadEnvFile(join(process.cwd(), ".env"));
 
@@ -160,6 +161,7 @@ async function main() {
     await sweepUnpublished(s).catch(() => undefined);
     await processDueDeliveries(s).catch(() => undefined);
     await sendDueDrafts(s).catch(() => undefined);
+    await billingSweep(s).catch((e) => console.error("billing", e));
     if (useAws) {
       await checkPendingDomains(s).catch((e) => console.error("domain check", e));
       await evaluateActiveOrgs(s).catch((e) => console.error("reputation", e));

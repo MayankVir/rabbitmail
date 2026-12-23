@@ -28,6 +28,12 @@ interface AuthResponse {
 
 const LAST_ORG = "rabbitmail.lastOrg";
 
+/** Where to go once signed in: on to buy the plan picked on the pricing page, else the overview. */
+function nextPath() {
+  const plan = new URLSearchParams(window.location.search).get("plan");
+  return plan && /^[a-z]+$/.test(plan) ? `/billing?plan=${plan}` : "/overview";
+}
+
 export function AuthForm({ initialMode }: { initialMode: "login" | "signup" }) {
   const { session, ready, signIn } = useSession();
   const router = useRouter();
@@ -43,7 +49,7 @@ export function AuthForm({ initialMode }: { initialMode: "login" | "signup" }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (ready && session) router.replace("/overview");
+    if (ready && session) router.replace(nextPath());
   }, [ready, session, router]);
 
   const url = baseUrl.trim().replace(/\/$/, "");
@@ -73,7 +79,7 @@ export function AuthForm({ initialMode }: { initialMode: "login" | "signup" }) {
         const orgId = r.organizations.find((o) => o.organization_id === last)?.organization_id ?? r.organizations[0]?.organization_id ?? null;
         signIn({ baseUrl: url, apiKey: r.token, orgId, user: r.user });
       }
-      router.replace("/overview");
+      router.replace(nextPath());
     } catch (err) {
       setError(
         err instanceof TypeError

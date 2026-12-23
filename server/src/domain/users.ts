@@ -375,7 +375,7 @@ export async function adminListOrganizations(s: Services) {
       organization_id: o.id,
       name: o.name,
       plan: o.plan,
-      limits: planOf(s, o.plan),
+      limits: planOf(s, o),
       contact_email: o.contact_email ?? null,
       suspended_at: o.suspended_at,
       suspended_reason: o.suspended_reason,

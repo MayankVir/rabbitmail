@@ -157,7 +157,7 @@ export async function upsertPod(s: Services, db: Db, orgId: string, plan: string
   const limit = planOf(s, plan).pods;
   if (limit !== null) {
     const c = await db.one<{ n: number }>("SELECT count(*)::int AS n FROM pods WHERE org_id = $1::uuid", [orgId]);
-    if (c!.n >= limit) throw forbidden("limit_exceeded", `Your plan allows ${limit} pods`, "Upgrade your plan or delete a pod.");
+    if (c!.n >= limit) throw forbidden("limit_exceeded", `Your plan allows ${limit} pods`, "Upgrade your plan on the Billing page, or delete a pod.");
   }
   return (await db.one<PodRow>(
     `INSERT INTO pods (org_id, name, client_id, metadata) VALUES ($1::uuid, $2, $3, $4::jsonb)

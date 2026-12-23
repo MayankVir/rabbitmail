@@ -65,15 +65,14 @@ describe("inboxes", () => {
     const again = await h.call("POST", "/v0/inboxes", { key, body: { client_id: "agent-1" } });
     expect(again.status).toBe(200);
     expect(again.body.inbox_id).toBe(a.body.inbox_id);
-    await h.call("POST", "/v0/inboxes", { key, body: {} });
-    await h.call("POST", "/v0/inboxes", { key, body: {} });
+    for (let i = 0; i < 4; i++) await h.call("POST", "/v0/inboxes", { key, body: {} });
     const over = await h.call("POST", "/v0/inboxes", { key, body: {} });
     expect(over.status).toBe(403);
     expect(over.body.code).toBe("limit_exceeded");
     const list = await h.call("GET", "/v0/inboxes?limit=2", { key });
     expect(list.body.count).toBe(2);
-    const page2 = await h.call("GET", `/v0/inboxes?limit=2&page_token=${list.body.next_page_token}`, { key });
-    expect(page2.body.count).toBe(1);
+    const page2 = await h.call("GET", `/v0/inboxes?limit=3&page_token=${list.body.next_page_token}`, { key });
+    expect(page2.body.count).toBe(3);
     expect(page2.body.next_page_token).toBeNull();
   });
 

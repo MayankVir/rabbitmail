@@ -10,6 +10,8 @@ export interface OrgRow {
   suspended_at: string | null;
   suspended_reason: string | null;
   contact_email?: string | null;
+  /** Add-on quantities the organization pays for, e.g. {"sends": 2}. */
+  billing_addons?: Record<string, number> | null;
   created_at: string;
 }
 

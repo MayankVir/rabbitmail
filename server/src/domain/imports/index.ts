@@ -182,7 +182,7 @@ async function preflight(s: Services, a: Auth, base: string, key: string, option
     const d = domainOf(email);
     if (!isAgentMailDomain(d)) perDomain.set(d, (perDomain.get(d) ?? 0) + 1);
   }
-  const plan = planOf(s, a.org.plan);
+  const plan = planOf(s, a.org);
   const c = (await s.db.one<{ d: number; i: number }>(
     "SELECT (SELECT count(*) FROM domains WHERE org_id = $1::uuid)::int AS d, (SELECT count(*) FROM inboxes WHERE org_id = $1::uuid)::int AS i",
     [a.orgId],

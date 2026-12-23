@@ -103,10 +103,10 @@ export async function createInbox(s: Services, a: Auth, body: unknown, podIdFrom
   }
 
   if (a.org.suspended_at) throw forbidden("account_suspended", "Account suspended", "Contact support.");
-  const limit = planOf(s, a.org.plan).inboxes;
+  const limit = planOf(s, a.org).inboxes;
   if (limit !== null) {
     const c = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE org_id = $1::uuid", [a.orgId]);
-    if (c!.n >= limit) throw forbidden("limit_exceeded", `Your plan allows ${limit} inboxes`, "Upgrade your plan or delete an inbox.");
+    if (c!.n >= limit) throw forbidden("limit_exceeded", `Your plan allows ${limit} inboxes`, "Upgrade your plan on the Billing page, or delete an inbox.");
   }
 
   const domain = (input.domain ?? s.config.sharedDomain).toLowerCase();
@@ -119,7 +119,7 @@ export async function createInbox(s: Services, a: Auth, body: unknown, podIdFrom
     if (d.status !== "verified" && d.status !== "verifying") {
       throw forbidden("domain_not_verified", `${domain} is not verified yet`, "Publish the DNS records, then call POST /v0/domains/{id}/verify.");
     }
-    const perDomain = planOf(s, a.org.plan).inboxesPerDomain;
+    const perDomain = planOf(s, a.org).inboxesPerDomain;
     if (perDomain !== null) {
       const used = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM inboxes WHERE domain_id = $1::uuid", [d.id]);
       if (used!.n >= perDomain) {
