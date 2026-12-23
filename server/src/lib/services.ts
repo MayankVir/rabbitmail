@@ -164,8 +164,6 @@ export const DEFAULT_PLANS: Record<string, Plan> = {
   business: { dailySend: 5000, monthlySend: 100000, sendPerSecond: null, inboxes: 500, inboxesPerDomain: 5, domains: 100, pods: 500, apiRps: 150, storageGb: 100 },
   startup: { dailySend: 10000, monthlySend: null, sendPerSecond: null, inboxes: null, inboxesPerDomain: 5, domains: 150, pods: null, apiRps: 200, storageGb: 200 },
   enterprise: { dailySend: 40000, monthlySend: null, sendPerSecond: 10, inboxes: null, inboxesPerDomain: 50, domains: 100, pods: null, apiRps: 1000, storageGb: null },
-  /** Legacy: replaced by starter. Kept for organizations already on it. */
-  developer: { dailySend: 1000, monthlySend: 10000, sendPerSecond: null, inboxes: 10, inboxesPerDomain: 5, domains: 10, pods: 10, apiRps: 50, storageGb: 25 },
 };
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {

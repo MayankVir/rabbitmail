@@ -24,7 +24,7 @@ describe("configurable plan limits", () => {
 
     const r = await h.call("GET", "/admin/limits", { headers: admin });
     expect(r.status).toBe(200);
-    expect(r.body.plans.map((p: any) => p.plan)).toEqual(["free", "starter", "pro", "business", "startup", "enterprise", "developer"]);
+    expect(r.body.plans.map((p: any) => p.plan)).toEqual(["free", "starter", "pro", "business", "startup", "enterprise"]);
     expect(r.body.plans.find((p: any) => p.plan === "enterprise")).toMatchObject({
       dailySend: 40000,
       sendPerSecond: 10,

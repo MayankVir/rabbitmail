@@ -23,7 +23,7 @@ const LIVE = new Set(["active", "on_hold", "past_due", "paused"]);
 /** Statuses that mean the subscription is over. */
 const ENDED = new Set(["cancelled", "expired", "failed"]);
 /** Plans billing may set or take away. */
-const SELF_SERVE = new Set(["free", "developer", ...PAID_PLANS.map((p) => p.plan)]);
+const SELF_SERVE = new Set(["free", ...PAID_PLANS.map((p) => p.plan)]);
 
 interface BillingOrg extends OrgRow {
   billing_customer_id: string | null;

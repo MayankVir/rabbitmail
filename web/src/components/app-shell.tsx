@@ -38,7 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { canManage, useApiData, useMe, usePodFilter, useRole, useSession } from "@/components/session";
 import { isUserSession } from "@/lib/api";
-import type { Organization, Pod } from "@/lib/types";
+import type { Billing, Organization, Pod } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { motion } from "@/components/motion";
 
@@ -232,13 +232,61 @@ function PodSwitcher({ onSwitch }: { onSwitch?: () => void }) {
   );
 }
 
-function OrgFooter() {
+function MiniMeter({ label, used, limit, format = (n: number) => n.toLocaleString("en-US") }: { label: string; used: number; limit: number | null; format?: (n: number) => string }) {
+  const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-baseline justify-between gap-2 text-[11px]">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-mono">
+          {format(used)}
+          <span className="text-muted-foreground">/{limit === null ? "∞" : format(limit)}</span>
+        </span>
+      </div>
+      <div className="h-1 overflow-hidden rounded-full bg-muted">
+        {limit !== null ? (
+          <div className={cn("h-full rounded-full", used >= limit ? "bg-destructive" : pct > 80 ? "bg-amber-500" : "bg-brand")} style={{ width: `${Math.max(pct, used > 0 ? 3 : 0)}%` }} />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+const gb = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(n >= 10 * 1024 ** 3 ? 0 : 1)}G` : n >= 1024 ** 2 ? `${Math.round(n / 1024 ** 2)}M` : `${Math.round(n / 1024)}K`);
+
+/** The plan and how much of it is used, at the bottom of the sidebar. */
+function PlanCard({ onNavigate }: { onNavigate?: () => void }) {
+  const { data: b } = useApiData<Billing>("/v0/billing", { refreshInterval: 60_000 });
+  const role = useRole();
+  if (!b) return null;
+  const name = b.plans.find((p) => p.plan === b.plan)?.name ?? b.plan.charAt(0).toUpperCase() + b.plan.slice(1);
+  const top = b.plans.at(-1)?.plan;
+  const canUpgrade = canManage(role) && b.self_serve && b.plan !== top;
+  return (
+    <div className="space-y-2 rounded-lg border border-sidebar-border bg-background p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold">{name} plan</span>
+        <Link href="/billing" onClick={onNavigate} className="text-[11px] font-medium text-brand hover:underline">
+          {canUpgrade ? "Upgrade" : "Details"}
+        </Link>
+      </div>
+      <MiniMeter label="Inboxes" used={b.usage.inboxes} limit={b.limits.inboxes} />
+      <MiniMeter label="Domains" used={b.usage.domains} limit={b.limits.domains} />
+      <MiniMeter label="Emails today" used={b.usage.sends_today} limit={b.limits.dailySend} />
+      {b.limits.monthlySend !== null ? <MiniMeter label="Emails this month" used={b.usage.sends_month} limit={b.limits.monthlySend} /> : null}
+      <MiniMeter label="Storage" used={b.usage.storage_bytes} limit={b.limits.storageGb === null ? null : b.limits.storageGb * 1024 ** 3} format={gb} />
+    </div>
+  );
+}
+
+function OrgFooter({ onNavigate }: { onNavigate?: () => void }) {
   const { data: org } = useApiData<Organization>("/v0/organizations");
   const { signOut, session } = useSession();
   const { resolvedTheme, setTheme } = useTheme();
   const router = useRouter();
   return (
     <div className="space-y-3 border-t border-sidebar-border pt-3">
+      <PlanCard onNavigate={onNavigate} />
       <div className="px-2">
         {org ? (
           <>
@@ -345,7 +393,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="flex w-64 flex-col justify-between bg-sidebar p-3">
-              <div className="space-y-5">
+              <div className="min-h-0 space-y-5 overflow-y-auto">
                 <SheetTitle className="sr-only">Navigation</SheetTitle>
                 <Brand />
                 <div className="space-y-1">
@@ -354,7 +402,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
                 <NavLinks scope="sheet" onNavigate={() => setMenuOpen(false)} />
               </div>
-              <OrgFooter />
+              <OrgFooter onNavigate={() => setMenuOpen(false)} />
             </SheetContent>
           </Sheet>
           <Brand />

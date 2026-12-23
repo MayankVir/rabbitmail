@@ -249,7 +249,7 @@ export default function AdminPage() {
       received: all.reduce((n, o) => n + o.received_24h, 0),
     };
   }, [orgs.data]);
-  const planNames = limits.data?.plans.map((p) => p.plan) ?? ["free", "developer", "startup", "enterprise"];
+  const planNames = limits.data?.plans.map((p) => p.plan) ?? ["free", "starter", "pro", "business", "startup", "enterprise"];
   const refresh = () => {
     orgs.mutate();
     users.mutate();
