@@ -20,19 +20,21 @@ const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-
 const planName = (b: Billing, plan: string | null) =>
   plan ? (b.plans.find((p) => p.plan === plan)?.name ?? plan.charAt(0).toUpperCase() + plan.slice(1)) : "—";
 
+/** One usage bar. Unlimited ones are not shown: there is nothing to run out of. */
 function Meter({ label, used, limit, format = (n: number) => n.toLocaleString("en-US") }: { label: string; used: number; limit: number | null; format?: (n: number) => string }) {
-  const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
-  const full = limit !== null && used >= limit;
+  if (limit === null) return null;
+  const pct = limit ? Math.min(100, (used / limit) * 100) : 100;
+  const full = used >= limit;
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="text-muted-foreground">{label}</span>
         <span className="font-mono text-[12.5px]">
-          {format(used)} <span className="text-muted-foreground">/ {limit === null ? "unlimited" : format(limit)}</span>
+          {format(used)} <span className="text-muted-foreground">/ {format(limit)}</span>
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        {limit !== null ? <div className={cn("h-full rounded-full transition-[width]", full ? "bg-destructive" : pct > 80 ? "bg-amber-500" : "bg-brand")} style={{ width: `${pct}%` }} /> : null}
+        <div className={cn("h-full rounded-full transition-[width]", full ? "bg-destructive" : pct > 80 ? "bg-amber-500" : "bg-brand")} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

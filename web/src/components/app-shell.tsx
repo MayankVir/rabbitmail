@@ -232,21 +232,21 @@ function PodSwitcher({ onSwitch }: { onSwitch?: () => void }) {
   );
 }
 
+/** One usage bar. Unlimited ones are not shown: there is nothing to run out of. */
 function MiniMeter({ label, used, limit, format = (n: number) => n.toLocaleString("en-US") }: { label: string; used: number; limit: number | null; format?: (n: number) => string }) {
-  const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
+  if (limit === null) return null;
+  const pct = limit ? Math.min(100, (used / limit) * 100) : 100;
   return (
     <div className="space-y-1">
       <div className="flex items-baseline justify-between gap-2 text-[11px]">
         <span className="text-muted-foreground">{label}</span>
         <span className="font-mono">
           {format(used)}
-          <span className="text-muted-foreground">/{limit === null ? "∞" : format(limit)}</span>
+          <span className="text-muted-foreground">/{format(limit)}</span>
         </span>
       </div>
       <div className="h-1 overflow-hidden rounded-full bg-muted">
-        {limit !== null ? (
-          <div className={cn("h-full rounded-full", used >= limit ? "bg-destructive" : pct > 80 ? "bg-amber-500" : "bg-brand")} style={{ width: `${Math.max(pct, used > 0 ? 3 : 0)}%` }} />
-        ) : null}
+        <div className={cn("h-full rounded-full", used >= limit ? "bg-destructive" : pct > 80 ? "bg-amber-500" : "bg-brand")} style={{ width: `${Math.max(pct, used > 0 ? 3 : 0)}%` }} />
       </div>
     </div>
   );
@@ -273,7 +273,7 @@ function PlanCard({ onNavigate }: { onNavigate?: () => void }) {
       <MiniMeter label="Inboxes" used={b.usage.inboxes} limit={b.limits.inboxes} />
       <MiniMeter label="Domains" used={b.usage.domains} limit={b.limits.domains} />
       <MiniMeter label="Emails today" used={b.usage.sends_today} limit={b.limits.dailySend} />
-      {b.limits.monthlySend !== null ? <MiniMeter label="Emails this month" used={b.usage.sends_month} limit={b.limits.monthlySend} /> : null}
+      <MiniMeter label="Emails this month" used={b.usage.sends_month} limit={b.limits.monthlySend} />
       <MiniMeter label="Storage" used={b.usage.storage_bytes} limit={b.limits.storageGb === null ? null : b.limits.storageGb * 1024 ** 3} format={gb} />
     </div>
   );
