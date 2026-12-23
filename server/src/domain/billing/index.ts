@@ -10,7 +10,7 @@
  */
 import type { Services } from "../../lib/services";
 import type { Auth, OrgRow } from "../auth";
-import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../../lib/errors";
+import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { parse, z } from "../../lib/validate";
 import { open, seal } from "../../lib/secretBox";
 import { planOf } from "../orgs";
@@ -273,6 +273,8 @@ export async function checkout(s: Services, a: Auth, body: unknown) {
         : email
           ? { customer: { email, name: o.name } }
           : {}),
+      // Prices are in dollars; the customer can still switch currency on the page.
+      billing_currency: "USD",
       return_url: `${cfg.consoleUrl}/billing?checkout=done`,
       cancel_url: `${cfg.consoleUrl}/billing?checkout=cancelled`,
       metadata: { org_id: o.id, plan: target.plan },
@@ -536,7 +538,7 @@ export async function handleDodoWebhook(s: Services, headers: Record<string, str
   const cfg = s.config.billing;
   if (!cfg) throw new ApiError(503, "billing_unavailable", "Billing is not set up");
   const row = await s.db.one<{ webhook_secret: string }>("SELECT webhook_secret FROM billing_settings WHERE mode = $1", [cfg.mode]);
-  if (!row || !rawBody || !verifyWebhook(open(row.webhook_secret), headers, rawBody, s.now())) throw unauthorized("Invalid webhook signature");
+  if (!row || !rawBody || !verifyWebhook(open(row.webhook_secret), headers, rawBody, s.now())) throw new ApiError(401, "invalid_signature", "Invalid webhook signature");
   const id = headers["webhook-id"]!;
   const done = await s.db.one<{ error: string | null }>("SELECT error FROM billing_events WHERE id = $1", [id]);
   if (done && done.error === null) return { status: 200, body: { ok: true, duplicate: true } };
