@@ -17,6 +17,7 @@ import { isUuid } from "../../lib/ids";
 import { parse, z } from "../../lib/validate";
 import { open, seal } from "../../lib/secretBox";
 import { agentmail, AGENTMAIL_BASES, SourceError, SourceRateLimited } from "./agentmail";
+import { rethreadOrphanReplies } from "../rethread";
 import { isAgentMailDomain, SOURCE, type ImportOptions, type ImportRow } from "./engine";
 
 export { runImports } from "./engine";
@@ -381,6 +382,18 @@ export async function applyImport(s: Services, a: Auth, id: string) {
     } catch (e) {
       s.log("warn", "import apply: tenant move failed", { domain: d.name, error: String(e) });
     }
+  }
+  // Replies that arrived here before the mail they answer was copied now have a thread to join.
+  try {
+    const joined = await rethreadOrphanReplies(s, T);
+    if (joined.count) {
+      await s.db.exec(
+        "UPDATE imports SET report = report || jsonb_build_object('replies_rethreaded', coalesce((report->>'replies_rethreaded')::int, 0) + $2::int) WHERE id = $1::uuid",
+        [r.id, joined.count],
+      );
+    }
+  } catch (e) {
+    s.log("warn", "import apply: rethread failed", { org: T, error: String(e) });
   }
   return getImport(s, a, id);
 }

@@ -290,6 +290,57 @@ describe("AgentMail import", () => {
     expect(imp.report.verification.ok).toBe(true);
   });
 
+  it("joins replies that arrived before the catch-up copied the mail they answer", async () => {
+    const am = fakeAgentMail();
+    h.s.fetch = am.fetch;
+    const { key, orgId } = await h.newOrg("Acme", "enterprise");
+    const start = await h.call("POST", "/v0/imports", { key, body: { api_key: KEY } });
+    await drain();
+    const id = start.body.import_id;
+    await apply(id, key);
+    const t1 = (await h.call("GET", "/v0/inboxes/support@acme.example/threads", { key })).body.threads.find(
+      (t: any) => t.metadata.agentmail_thread_id === "am-t1",
+    );
+
+    // After the cutover AgentMail still sent one more message in am-t1 (m6); the lead's reply to it lands here first.
+    const m6At = Date.now();
+    h.clock.t = m6At + 5000;
+    await h.inbound(
+      await h.composeInbound({ from: "lead@client.test", to: ["support@acme.example"], subject: "Re: Update", text: "Thanks for the update", inReplyTo: "<m6@acme.example>", references: ["<m6@acme.example>"] }),
+      ["support@acme.example"],
+    );
+    const lone = (await h.call("GET", "/v0/inboxes/support@acme.example/threads", { key })).body.threads.find((t: any) => t.subject === "Re: Update");
+    expect(lone).toBeTruthy();
+    expect(lone.thread_id).not.toBe(t1.thread_id);
+    // We answered the lead in that lone thread before the catch-up.
+    const lastId = (await h.call("GET", `/v0/threads/${lone.thread_id}`, { key })).body.messages[0].message_id;
+    expect((await h.call("POST", `/v0/inboxes/support@acme.example/messages/${lastId}/reply`, { key, body: { text: "Great" } })).status).toBe(200);
+
+    // Nothing to join until the original is here.
+    const admin = { headers: { authorization: `Bearer ${ADMIN}` } };
+    expect((await h.call("POST", `/admin/organizations/${orgId}/rethread`, { ...admin, body: {} })).body).toMatchObject({ dry_run: true, count: 0 });
+
+    am.messages["support@acme.example"].push({
+      message_id: "am-m6", thread_id: "am-t1", labels: ["sent", "delivered"], timestamp: new Date(m6At).toISOString(),
+      from: "support@acme.example", to: ["lead@client.test"], subject: "Update",
+      raw: eml({ id: "m6@acme.example", date: new Date(m6At).toUTCString(), from: "support@acme.example", to: "lead@client.test", subject: "Update", text: "News", inReplyTo: "m2@client.test" }),
+    });
+    expect((await h.call("POST", `/v0/imports/${id}/sync`, { key })).status).toBe(200);
+    await drain();
+    const countAll = async () => (await h.s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM messages WHERE org_id = $1::uuid", [orgId]))!.n;
+    const staged = (await h.s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM messages m JOIN organizations o ON o.id = m.org_id WHERE o.staging_for = $1::uuid", [orgId]))!.n;
+    const total = (await countAll()) + staged;
+    // Applying the catch-up joins the lone thread (reply and our answer) into am-t1.
+    const applied = await apply(id, key);
+    expect(applied.report.replies_rethreaded).toBe(1);
+    // No email is removed: every message is still here, only re-pointed.
+    expect(await countAll()).toBe(total);
+    const full = (await h.call("GET", `/v0/threads/${t1.thread_id}`, { key })).body;
+    expect(full.messages.map((m: any) => m.subject)).toEqual(["Your order", "Re: Your order", "Update", "Re: Update", "Re: Update"]);
+    expect((await h.call("GET", `/v0/threads/${lone.thread_id}`, { key })).status).toBe(404);
+    expect((await h.call("POST", `/admin/organizations/${orgId}/rethread`, { ...admin, body: { dry_run: false } })).body).toMatchObject({ count: 0 });
+  });
+
   it("explains inboxes whose domain couldn't be added and does not report them as verified", async () => {
     const am = fakeAgentMail();
     h.s.fetch = am.fetch;

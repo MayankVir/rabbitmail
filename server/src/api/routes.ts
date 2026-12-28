@@ -48,6 +48,7 @@ import { listActivity, queryEvents, queryRates, queryUsage, resolveScope } from 
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
 import { handleSnsPost } from "../domain/sns";
+import { rethreadOrphanReplies } from "../domain/rethread";
 import { adminBilling, cancel, cancelScheduledChange, checkout, getBilling, handleDodoWebhook, portal, refresh, resume, syncCatalog } from "../domain/billing";
 import { publishDomainDns } from "../domain/spaceship";
 import {
@@ -229,6 +230,10 @@ export function buildRouter(): Router {
     status: 201,
     body: await createApiKey(c.s, await authForOrg(c.s, c.params.org), c.json ?? { name: "admin-issued" }),
   }));
+  r.admin("POST", "/admin/organizations/:org/rethread", async (c) => {
+    const b = (c.json ?? {}) as { dry_run?: unknown };
+    return rethreadOrphanReplies(c.s, c.params.org, { dryRun: b.dry_run !== false });
+  });
   r.admin("POST", "/admin/shared-domain", async (c) => ensureSharedDomain(c.s));
   // Plan limits are platform settings, so they are admin-token only. An org key must never change its own limits.
   r.admin("GET", "/admin/limits", async (c) => listLimits(c.s));
