@@ -44,7 +44,7 @@ import { deleteThread, getThread, getThreadAttachment, listThreads, updateThread
 import { createDraft, deleteDraft, getDraft, listDrafts, sendDraft, updateDraft } from "../domain/drafts";
 import { createWebhook, deleteWebhook, getWebhook, listDeliveries, listWebhooks, updateWebhook } from "../domain/webhooks";
 import { createEntry, deleteEntry, deleteSuppression, listEntries, listSuppressions } from "../domain/lists";
-import { listActivity, queryEvents, queryRates, queryUsage, resolveScope } from "../domain/metrics";
+import { listActivity, queryEvents, queryRates, querySummary, queryUsage, resolveScope } from "../domain/metrics";
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
 import { handleSnsPost } from "../domain/sns";
@@ -179,6 +179,9 @@ function metricsRoutes(r: Router, prefix: string, scope: (c: Ctx) => { podId?: s
   r.get(`${prefix}/metrics/events`, async (c) =>
     queryEvents(c.s, await resolveScope(c.s, c.auth, scope(c)), { event_types: qList(c.query.event_types), ...metricsArgs(c.query) }),
   );
+  r.get(`${prefix}/metrics/summary`, async (c) =>
+    querySummary(c.s, await resolveScope(c.s, c.auth, scope(c)), { start: qDate(c.query.start, "start"), end: qDate(c.query.end, "end") }),
+  );
   r.get(`${prefix}/metrics/rates`, async (c) =>
     queryRates(c.s, await resolveScope(c.s, c.auth, scope(c)), {
       rate_types: qList(c.query.rate_types),
@@ -203,7 +206,9 @@ export function buildRouter(): Router {
   r.post("/mcp", mcpHandler(() => r));
 
   /* ---------------- admin (platform operator) ---------------- */
-  r.admin("GET", "/admin/organizations", async (c) => adminListOrganizations(c.s));
+  r.admin("GET", "/admin/organizations", async (c) =>
+    adminListOrganizations(c.s, { start: qDate(c.query.start, "start"), end: qDate(c.query.end, "end") }),
+  );
   r.admin("POST", "/admin/organizations", async (c) => {
     const b = (c.json ?? {}) as any;
     if (!b.name) throw badRequest("name is required");
@@ -402,6 +407,8 @@ export function buildRouter(): Router {
     listActivity(c.s, await resolveScope(c.s, c.auth, {}), {
       event_type: c.query.event_type || undefined,
       limit: qInt(c.query.limit, 50, 1, 200, "limit"),
+      start: qDate(c.query.start, "start"),
+      end: qDate(c.query.end, "end"),
     }),
   );
 

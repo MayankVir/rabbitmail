@@ -96,13 +96,45 @@ export async function queryEvents(
   return out;
 }
 
-/** Recent events for the operator console. Summaries only — payloads can hold full messages. */
-export async function listActivity(s: Services, sc: MetricsScope, q: { event_type?: string; limit: number }) {
+/**
+ * Totals for one date range: a count per event type, plus bounce and complaint rates. The bounce
+ * rate counts hard bounces only, the same rule that suspends a domain. For the console's date filter.
+ */
+export async function querySummary(s: Services, sc: MetricsScope, q: { start?: Date; end?: Date }) {
+  const r = range(s, q.start, q.end);
+  const rows = await s.db.query<{ event_type: string; n: number; hard: number }>(
+    `SELECT event_type, sum(count)::int AS n,
+            (sum(count) FILTER (WHERE event_type = 'message.bounced' AND payload->'bounce'->>'type' = 'Permanent'))::int AS hard
+       FROM events
+      WHERE ${scopeCol(sc)} = $1::uuid AND event_type = ANY($2::text[])
+        AND created_at >= $3::timestamptz AND created_at < $4::timestamptz
+      GROUP BY 1`,
+    [sc.id, [...METRIC_EVENT_TYPES], r.start, r.end],
+  );
+  const counts: Record<string, number> = Object.fromEntries(METRIC_EVENT_TYPES.map((t) => [t, 0]));
+  let hard = 0;
+  for (const row of rows) {
+    counts[row.event_type] = row.n;
+    if (row.event_type === "message.bounced") hard = row.hard ?? 0;
+  }
+  const sent = counts["message.sent"] ?? 0;
+  return {
+    start: r.start.toISOString(),
+    end: r.end.toISOString(),
+    counts,
+    hard_bounces: hard,
+    bounce_rate: sent ? hard / sent : null,
+    complaint_rate: sent ? (counts["message.complained"] ?? 0) / sent : null,
+  };
+}
+
+/** Events for the operator console, newest first. Summaries only — payloads can hold full messages. */
+export async function listActivity(s: Services, sc: MetricsScope, q: { event_type?: string; limit: number; start?: Date; end?: Date }) {
   if (q.event_type && !(METRIC_EVENT_TYPES as readonly string[]).includes(q.event_type)) {
     throw badRequest(`Unknown event type: ${q.event_type}`);
   }
-  const end = new Date(s.now().getTime() + 1);
-  const start = new Date(end.getTime() - 7 * DAY * 1000);
+  // Without a range: the last 7 days. With one: anything in the last 90.
+  const { start, end } = range(s, q.start ?? (q.end ? undefined : new Date(s.now().getTime() + 1 - 7 * DAY * 1000)), q.end);
   const rows = await s.db.query<{ id: string; event_type: string; count: number; payload: Record<string, unknown>; created_at: string }>(
     `SELECT id, event_type, count, payload, created_at FROM events
       WHERE ${scopeCol(sc)} = $1::uuid

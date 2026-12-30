@@ -585,6 +585,49 @@ describe("metrics", () => {
     expect((await h.call("GET", `/v0/inboxes/${inboxId}/metrics/usage?usage_types=pod_count`, { key })).status).toBe(400);
     expect((await h.call("GET", `/v0/metrics/events?start=2020-01-01T00:00:00Z`, { key })).status).toBe(400);
   });
+
+  it("totals any date range for the console's date filter", async () => {
+    const { key, orgId } = await setup();
+    const inboxId = (await h.call("GET", "/v0/inboxes", { key })).body.inboxes[0].inbox_id;
+    const day1 = new Date(h.clock.t).toISOString();
+    for (let i = 0; i < 3; i++) await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: `a${i}@example.com`, text: "x" } });
+    h.advance(2 * 86400_000);
+    const day3 = new Date(h.clock.t).toISOString();
+    for (let i = 0; i < 4; i++) await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: `b${i}@example.com`, text: "x" } });
+    const ts = new Date(h.clock.t).toISOString();
+    await ses("Bounce", 3, { bounce: { bounceType: "Permanent", bounceSubType: "General", timestamp: ts, bouncedRecipients: [{ emailAddress: "b0@example.com" }] } });
+    await ses("Bounce", 4, { bounce: { bounceType: "Transient", bounceSubType: "MailboxFull", timestamp: ts, bouncedRecipients: [{ emailAddress: "b1@example.com" }] } });
+    await ses("Complaint", 5, { complaint: { timestamp: ts, complainedRecipients: [{ emailAddress: "b2@example.com" }] } });
+    h.advance(60_000);
+
+    // Default window: the last 24 hours. Only hard bounces count toward the bounce rate.
+    const now = await h.call("GET", "/v0/metrics/summary", { key });
+    expect(now.status).toBe(200);
+    expect(now.body.counts).toMatchObject({ "message.sent": 4, "message.bounced": 2, "message.complained": 1 });
+    expect(now.body).toMatchObject({ hard_bounces: 1, bounce_rate: 0.25, complaint_rate: 0.25 });
+
+    const first = await h.call("GET", `/v0/inboxes/${inboxId}/metrics/summary?start=${day1}&end=${day3}`, { key });
+    expect(first.body).toMatchObject({ start: day1, end: day3, hard_bounces: 0, bounce_rate: 0, complaint_rate: 0 });
+    expect(first.body.counts["message.sent"]).toBe(3);
+    const empty = await h.call("GET", `/v0/metrics/summary?start=${new Date(Date.parse(day1) + 86400_000).toISOString()}&end=${day3}`, { key });
+    expect(empty.body).toMatchObject({ bounce_rate: null, complaint_rate: null });
+    expect((await h.call("GET", `/v0/metrics/summary?start=${day3}&end=${day1}`, { key })).status).toBe(400);
+    expect((await h.call("GET", "/v0/metrics/summary?start=2020-01-01T00:00:00Z", { key })).status).toBe(400);
+
+    // The events list takes the same range (default: the last 7 days).
+    const listed = await h.call("GET", `/v0/events?limit=200&event_type=message.sent&start=${day1}&end=${day3}`, { key });
+    expect(listed.body.count).toBe(3);
+    expect((await h.call("GET", "/v0/events?limit=200&event_type=message.sent", { key })).body.count).toBe(7);
+    expect((await h.call("GET", `/v0/events?start=${day3}&end=${day1}`, { key })).status).toBe(400);
+
+    // The admin organization list counts sent and received messages in the range.
+    const admin = { authorization: `Bearer ${ADMIN}` };
+    const orgs = await h.call("GET", `/admin/organizations?start=${day1}&end=${day3}`, { headers: admin });
+    const mine = orgs.body.organizations.find((o: any) => o.organization_id === orgId);
+    expect(mine).toMatchObject({ sent: 3, received: 0 });
+    expect(mine).not.toHaveProperty("sent_24h");
+    expect((await h.call("GET", `/admin/organizations?start=${day3}&end=${day1}`, { headers: admin })).status).toBe(400);
+  });
 });
 
 describe("operator activity", () => {

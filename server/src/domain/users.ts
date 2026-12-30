@@ -356,18 +356,22 @@ export async function adminCreateUser(s: Services, body: unknown) {
 }
 
 /** Every organization with usage counts, for the superadmin dashboard. */
-export async function adminListOrganizations(s: Services) {
+export async function adminListOrganizations(s: Services, q: { start?: Date; end?: Date } = {}) {
+  if (q.start && q.end && q.start >= q.end) throw badRequest("start must be before end");
+  // Sent and received count messages in [start, end). Without a range: the last 24 hours.
+  const ranged = Boolean(q.start || q.end);
   const rows = await s.db.query<any>(
     `SELECT o.*,
             (SELECT count(*) FROM domains d WHERE d.org_id = o.id)::int AS domain_count,
             (SELECT count(*) FROM inboxes i WHERE i.org_id = o.id)::int AS inbox_count,
             (SELECT count(*) FROM memberships m WHERE m.org_id = o.id)::int AS member_count,
             (SELECT count(*) FROM api_keys k WHERE k.org_id = o.id)::int AS api_key_count,
-            (SELECT count(*) FROM messages x WHERE x.org_id = o.id AND x.direction = 'outbound' AND x.created_at > now() - interval '1 day')::int AS sent_24h,
-            (SELECT count(*) FROM messages x WHERE x.org_id = o.id AND x.direction = 'inbound' AND x.created_at > now() - interval '1 day')::int AS received_24h,
+            (SELECT count(*) FROM messages x WHERE x.org_id = o.id AND x.direction = 'outbound' AND x.created_at >= coalesce($1::timestamptz, now() - interval '1 day') AND ($2::timestamptz IS NULL OR x.created_at < $2::timestamptz))::int AS sent,
+            (SELECT count(*) FROM messages x WHERE x.org_id = o.id AND x.direction = 'inbound' AND x.created_at >= coalesce($1::timestamptz, now() - interval '1 day') AND ($2::timestamptz IS NULL OR x.created_at < $2::timestamptz))::int AS received,
             (SELECT coalesce(jsonb_agg(u.username ORDER BY u.username), '[]'::jsonb) FROM memberships m JOIN users u ON u.id = m.user_id
               WHERE m.org_id = o.id AND m.role = 'owner') AS owners
        FROM organizations o WHERE o.staging_for IS NULL ORDER BY o.created_at`,
+    [q.start ?? null, q.end ?? null],
   );
   return {
     count: rows.length,
@@ -383,8 +387,10 @@ export async function adminListOrganizations(s: Services) {
       inbox_count: o.inbox_count,
       member_count: o.member_count,
       api_key_count: o.api_key_count,
-      sent_24h: o.sent_24h,
-      received_24h: o.received_24h,
+      sent: o.sent,
+      received: o.received,
+      // Kept for older consoles; only present when no range was asked for.
+      ...(ranged ? {} : { sent_24h: o.sent, received_24h: o.received }),
       owners: o.owners,
       created_at: o.created_at,
     })),
