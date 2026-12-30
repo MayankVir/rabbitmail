@@ -8,6 +8,7 @@ import { buildMime, replySubject, forwardSubject } from "../src/domain/mime";
 import { newApiKey, sha256 } from "../src/lib/ids";
 import { envelopeFromSesNotification } from "../src/inbound/process";
 import { unwrapSesEvent } from "../src/domain/sesEvents";
+import { inlineContentType } from "../src/domain/messages";
 
 describe("sql helpers", () => {
   it("splits statements, keeping $$ function bodies and quoted semicolons intact", () => {
@@ -135,5 +136,20 @@ describe("SES payload parsing", () => {
     });
     expect(identityBounce?.eventType).toBe("Bounce");
     expect(identityBounce?.mail.tags?.rm_message).toEqual(["abc"]);
+  });
+});
+
+describe("inline attachment types", () => {
+  it("allows only raster images and PDF, using the extension only for generic types", () => {
+    expect(inlineContentType({ content_type: "image/PNG", filename: "a.png" })).toBe("image/png");
+    expect(inlineContentType({ content_type: "image/jpg", filename: null })).toBe("image/jpeg");
+    expect(inlineContentType({ content_type: "application/pdf; name=x.pdf", filename: "x.pdf" })).toBe("application/pdf");
+    expect(inlineContentType({ content_type: "application/octet-stream", filename: "scan.JPEG" })).toBe("image/jpeg");
+    expect(inlineContentType({ content_type: null, filename: "doc.pdf" })).toBe("application/pdf");
+    expect(inlineContentType({ content_type: "image/svg+xml", filename: "a.svg" })).toBeNull();
+    expect(inlineContentType({ content_type: "text/html", filename: "a.png" })).toBeNull();
+    expect(inlineContentType({ content_type: "application/octet-stream", filename: "a.svg" })).toBeNull();
+    expect(inlineContentType({ content_type: "application/octet-stream", filename: "a.html" })).toBeNull();
+    expect(inlineContentType({ content_type: "image/tiff", filename: "a.tiff" })).toBeNull();
   });
 });

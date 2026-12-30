@@ -221,7 +221,7 @@ export async function deleteThread(s: Services, a: Auth, threadId: string, inbox
   await s.blob.delete(keys.map((r) => r.k)).catch(() => undefined);
 }
 
-export async function getThreadAttachment(s: Services, a: Auth, threadId: string, attachmentId: string, inboxKey?: string) {
+export async function getThreadAttachment(s: Services, a: Auth, threadId: string, attachmentId: string, inboxKey?: string, inline = false) {
   const t = await findThread(s, a, threadId, inboxKey);
   if (!isUuid(attachmentId)) throw notFound("Attachment");
   const att = await s.db.one<any>(
@@ -229,5 +229,5 @@ export async function getThreadAttachment(s: Services, a: Auth, threadId: string
     [attachmentId, t.id],
   );
   if (!att) throw notFound("Attachment");
-  return attachmentDownload(s, att);
+  return attachmentDownload(s, att, inline);
 }

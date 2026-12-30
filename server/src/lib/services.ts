@@ -1,12 +1,20 @@
 import type { Db } from "./db";
 import { dodoConfig, type DodoConfig } from "../domain/billing/dodo";
 
+export interface PresignOptions {
+  inline?: boolean;
+  contentType?: string;
+}
+
 /** Object storage for raw MIME, parsed bodies and attachments. */
 export interface Blob {
   put(key: string, body: Buffer | string, contentType?: string): Promise<void>;
   get(key: string): Promise<Buffer>;
-  /** Time-limited download URL. */
-  presign(key: string, expiresInSec: number, downloadName?: string): Promise<string>;
+  /**
+   * Time-limited download URL. With a downloadName the response is sent as an attachment, or with
+   * `inline` shown in the browser; `contentType` overrides the stored Content-Type of the response.
+   */
+  presign(key: string, expiresInSec: number, downloadName?: string, opts?: PresignOptions): Promise<string>;
   delete(keys: string[]): Promise<void>;
 }
 

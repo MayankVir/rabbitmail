@@ -212,6 +212,60 @@ describe("the mail loop: send → SES → reply → thread", () => {
     expect(search.body.messages.map((m: any) => m.message_id)).toEqual([received.message_id]);
   });
 
+  it("gives inline attachment links only for safe image types and PDF", async () => {
+    const { key, inboxId } = await setup();
+    const raw = await h.composeInbound({
+      from: "customer@example.com",
+      to: [inboxId],
+      subject: "Files",
+      text: "See attached",
+      attachments: [
+        { filename: "photo.png", content: Buffer.from("\x89PNG fake") },
+        { filename: "invoice.pdf", content: Buffer.from("%PDF-1.4 fake") },
+        { filename: "logo.svg", content: Buffer.from("<svg onload=alert(1)></svg>") },
+        { filename: "page.html", content: Buffer.from("<script>alert(1)</script>") },
+        { filename: "notes.txt", content: Buffer.from("hello") },
+      ],
+    });
+    await h.inbound(raw, [inboxId]);
+    const list = await h.call("GET", `/v0/inboxes/${inboxId}/messages`, { key });
+    const msg = await h.call("GET", `/v0/inboxes/${inboxId}/messages/${list.body.messages[0].message_id}`, { key });
+    const byName = Object.fromEntries(msg.body.attachments.map((a: any) => [a.filename, a]));
+    const link = (name: string, q = "?disposition=inline") =>
+      h.call("GET", `/v0/inboxes/${inboxId}/messages/${msg.body.message_id}/attachments/${byName[name].attachment_id}${q}`, { key });
+
+    const png = await link("photo.png");
+    expect(png.status).toBe(200);
+    expect(png.body.disposition).toBe("inline");
+    expect(png.body.download_url).toContain("disposition=inline");
+    expect(png.body.download_url).toContain(`type=${encodeURIComponent("image/png")}`);
+    const pdf = await link("invoice.pdf");
+    expect(pdf.body).toMatchObject({ disposition: "inline", content_type: "application/pdf" });
+    expect(pdf.body.download_url).toContain(`type=${encodeURIComponent("application/pdf")}`);
+
+    // Script-capable and other types never come back inline, even when asked.
+    for (const name of ["logo.svg", "page.html", "notes.txt"]) {
+      const r = await link(name);
+      expect(r.status).toBe(200);
+      expect(r.body.disposition).toBe("attachment");
+      expect(r.body.download_url).not.toContain("disposition=inline");
+      expect(r.body.download_url).not.toContain("type=");
+    }
+
+    // Without the parameter everything stays a download, and the thread routes behave the same.
+    const plain = await link("photo.png", "");
+    expect(plain.body.disposition).toBe("attachment");
+    expect(plain.body.download_url).not.toContain("disposition=inline");
+    const viaThread = await h.call("GET", `/v0/threads/${msg.body.thread_id}/attachments/${byName["photo.png"].attachment_id}?disposition=inline`, { key });
+    expect(viaThread.body.disposition).toBe("inline");
+    const viaInboxThread = await h.call(
+      "GET",
+      `/v0/inboxes/${inboxId}/threads/${msg.body.thread_id}/attachments/${byName["logo.svg"].attachment_id}?disposition=inline`,
+      { key },
+    );
+    expect(viaInboxThread.body.disposition).toBe("attachment");
+  });
+
   it("threads replies that only reference our own Message-ID (if SES kept it)", async () => {
     const { key, inboxId } = await setup();
     const sent = await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "a@example.com", subject: "Hi", text: "Hello" } });

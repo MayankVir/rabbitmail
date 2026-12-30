@@ -288,18 +288,58 @@ export async function getRawMessage(s: Services, a: Auth, inboxKey: string, mess
   };
 }
 
-export async function getAttachment(s: Services, a: Auth, inboxKey: string, messageKey: string, attachmentId: string) {
+export async function getAttachment(s: Services, a: Auth, inboxKey: string, messageKey: string, attachmentId: string, inline = false) {
   const m = await findMessage(s, a, inboxKey, messageKey);
   if (!isUuid(attachmentId)) throw notFound("Attachment");
   const att = await s.db.one<any>("SELECT * FROM attachments WHERE id = $1::uuid AND message_id = $2::uuid", [attachmentId, m.id]);
   if (!att) throw notFound("Attachment");
-  return attachmentDownload(s, att);
+  return attachmentDownload(s, att, inline);
 }
 
-export async function attachmentDownload(s: Services, att: any) {
+/** Types a browser may show inline. SVG and HTML can carry script, so they always download. */
+const INLINE_TYPES: Record<string, string> = {
+  "image/png": "image/png",
+  "image/jpeg": "image/jpeg",
+  "image/jpg": "image/jpeg",
+  "image/pjpeg": "image/jpeg",
+  "image/gif": "image/gif",
+  "image/webp": "image/webp",
+  "application/pdf": "application/pdf",
+};
+const INLINE_EXTENSIONS: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  pdf: "application/pdf",
+};
+const GENERIC_TYPES = new Set(["", "application/octet-stream", "binary/octet-stream", "application/x-download"]);
+
+/**
+ * The Content-Type to serve an attachment with when shown inline, or null when it must download.
+ * A declared type wins; the file extension only decides for a missing or generic declared type.
+ */
+export function inlineContentType(att: { content_type?: string | null; filename?: string | null }): string | null {
+  const declared = (att.content_type ?? "").split(";")[0].trim().toLowerCase();
+  if (INLINE_TYPES[declared]) return INLINE_TYPES[declared];
+  if (!GENERIC_TYPES.has(declared)) return null;
+  const ext = /\.([a-z0-9]+)$/i.exec(att.filename ?? "")?.[1]?.toLowerCase();
+  return (ext && INLINE_EXTENSIONS[ext]) || null;
+}
+
+/**
+ * A presigned link to an attachment. `inline` asks for a link the browser shows rather than saves;
+ * it is honoured only for safe image types and PDF (served with a forced Content-Type), and the
+ * returned `disposition` says which one the link uses.
+ */
+export async function attachmentDownload(s: Services, att: any, inline = false) {
+  const type = inline ? inlineContentType(att) : null;
+  const name = att.filename ?? "attachment";
   return {
     ...serializeAttachment(att),
-    download_url: await s.blob.presign(att.s3_key, 3600, att.filename ?? "attachment"),
+    download_url: await s.blob.presign(att.s3_key, 3600, name, type ? { inline: true, contentType: type } : {}),
+    disposition: type ? ("inline" as const) : ("attachment" as const),
     expires_at: new Date(s.now().getTime() + 3600_000).toISOString(),
   };
 }

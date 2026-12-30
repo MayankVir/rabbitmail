@@ -1,6 +1,6 @@
 /** In-memory service implementations for tests and the local dev server. */
 import { randomUUID } from "node:crypto";
-import type { Blob, Bus, Dns, EventRecord, Mailer, RateLimiter, SendRawInput, WsConnection, WsGateway } from "./services";
+import type { Blob, Bus, Dns, EventRecord, Mailer, PresignOptions, RateLimiter, SendRawInput, WsConnection, WsGateway } from "./services";
 
 export class MemoryBlob implements Blob {
   objects = new Map<string, Buffer>();
@@ -12,8 +12,9 @@ export class MemoryBlob implements Blob {
     if (!b) throw Object.assign(new Error(`NoSuchKey: ${key}`), { name: "NoSuchKey" });
     return b;
   }
-  async presign(key: string, expiresInSec: number) {
-    return `memory://${key}?expires=${expiresInSec}`;
+  async presign(key: string, expiresInSec: number, _downloadName?: string, opts: PresignOptions = {}) {
+    const extra = (opts.inline ? "&disposition=inline" : "") + (opts.contentType ? `&type=${encodeURIComponent(opts.contentType)}` : "");
+    return `memory://${key}?expires=${expiresInSec}${extra}`;
   }
   async delete(keys: string[]) {
     keys.forEach((k) => this.objects.delete(k));

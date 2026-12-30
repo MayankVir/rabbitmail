@@ -24,7 +24,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { ApiGatewayManagementApiClient, PostToConnectionCommand } from "@aws-sdk/client-apigatewaymanagementapi";
 import { resolveMx } from "node:dns/promises";
-import type { Blob, Bus, Dns, EventRecord, Mailer, RateLimiter, SendRawInput, WsConnection, WsGateway } from "./services";
+import type { Blob, Bus, Dns, EventRecord, Mailer, PresignOptions, RateLimiter, SendRawInput, WsConnection, WsGateway } from "./services";
 
 /** Bounce, complaint and delivery for every identity, including sends that miss the configuration set. */
 const EVENTS_TOPIC = process.env.RM_SNS_EVENTS_TOPIC ?? "arn:aws:sns:ap-south-1:568307822425:rabbitmail-events";
@@ -39,13 +39,14 @@ export class S3Blob implements Blob {
     const r = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     return Buffer.from(await r.Body!.transformToByteArray());
   }
-  async presign(key: string, expiresInSec: number, downloadName?: string) {
+  async presign(key: string, expiresInSec: number, downloadName?: string, opts: PresignOptions = {}) {
     const cmd = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ResponseContentDisposition: downloadName
-        ? `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+        ? `${opts.inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(downloadName)}`
         : undefined,
+      ResponseContentType: opts.contentType,
     });
     return getSignedUrl(this.s3, cmd, { expiresIn: expiresInSec });
   }

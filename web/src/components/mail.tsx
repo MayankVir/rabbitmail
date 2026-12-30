@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, ClockIcon, CodeIcon, CornerDownRightIcon, FileIcon, ForwardIcon, InboxIcon, Loader2Icon, MailIcon, MessageSquareReplyIcon, PaperclipIcon, PenSquareIcon, RepeatIcon, ReplyAllIcon, ReplyIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, ClockIcon, CodeIcon, CornerDownRightIcon, ForwardIcon, InboxIcon, Loader2Icon, MailIcon, MessageSquareReplyIcon, PaperclipIcon, PenSquareIcon, RepeatIcon, ReplyAllIcon, ReplyIcon, SendIcon, TextIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,9 +14,11 @@ import { ConfirmDelete, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
 import type { Message, Pod, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
-import { bytes, dateTime, displayName, initials, parseAddress, shortTime, span } from "@/lib/format";
+import { dateTime, displayName, initials, parseAddress, shortTime, span } from "@/lib/format";
 import { conversationSteps, replyLatency, threadState, type Step, type StepKind } from "@/lib/conversation";
 import { AnimatePresence, EASE, motion } from "@/components/motion";
+import { AttachmentList, MailFrame, attachmentPath, canThumbnail, useInlineLinks } from "@/components/mail-body";
+import { buildMailDocument, normalizeCid, referencedCids } from "@/lib/mail-html";
 import { cn } from "@/lib/utils";
 
 const SYSTEM_LABELS = new Set(["sent", "received"]);
@@ -26,31 +28,6 @@ const textToHtml = (t: string) =>
     .split(/\n{2,}/)
     .map((p) => `<p>${p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")}</p>`)
     .join("");
-
-/**
- * HTML mail rendered in a sandboxed iframe. Scripts, forms and popups-with-opener stay blocked;
- * same-origin is allowed only so the frame can be sized to its content (nothing in it can run).
- */
-function HtmlBody({ html }: { html: string }) {
-  const ref = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(200);
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>body{font:14px/1.55 system-ui,sans-serif;margin:0;padding:12px;color:#0f172a;background:#fff;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:2px solid #cbd5e1;color:#475569}</style></head><body>${html}</body></html>`;
-  const fit = () => {
-    const h = ref.current?.contentDocument?.documentElement.scrollHeight;
-    if (h) setHeight(Math.min(Math.max(h + 4, 80), 1600));
-  };
-  return (
-    <iframe
-      ref={ref}
-      title="Message HTML"
-      sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
-      srcDoc={doc}
-      onLoad={fit}
-      style={{ height }}
-      className="w-full rounded-md border border-border bg-white"
-    />
-  );
-}
 
 const STEP_STYLES: Record<StepKind, { chip: string; node: string; icon: typeof MailIcon }> = {
   first: { chip: "border-info/30 bg-info/10 text-info", node: "bg-info/15 text-info", icon: MailIcon },
@@ -97,15 +74,36 @@ function MessageRow({ m, step, onOpen }: { m: Message; step: Step; onOpen: () =>
 export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox: string; step?: Step; onCollapse?: () => void }) {
   const api = useApi();
   const [showFull, setShowFull] = useState(false);
-  const noText = !(m.text ?? m.extracted_text)?.trim();
-  const [showHtml, setShowHtml] = useState(noText && !!m.html);
+  const hasHtml = !!m.html?.trim();
+  // HTML first, like a mail client; plain text when there is none or the reader asks for it.
+  const [mode, setMode] = useState<"html" | "text">(hasHtml ? "html" : "text");
+  const asHtml = mode === "html" && hasHtml;
   const shown = showFull ? m.text ?? m.extracted_text : m.extracted_text ?? m.text;
-  const hasQuote = !!m.text && !!m.extracted_text && m.text.trim() !== m.extracted_text.trim();
+  const html = showFull ? m.html : m.extracted_html?.trim() ? m.extracted_html : m.html;
+  const hasQuote = asHtml
+    ? !!m.html && !!m.extracted_html?.trim() && m.html.trim() !== m.extracted_html.trim()
+    : !!m.text && !!m.extracted_text && m.text.trim() !== m.extracted_text.trim();
   const outbound = m.direction === "outbound";
+
+  // Inline images the HTML points at with cid: URLs, matched to attachments by Content-ID.
+  const attachments = useMemo(() => m.attachments ?? [], [m.attachments]);
+  const cids = useMemo(() => (hasHtml ? referencedCids(m.html) : new Set<string>()), [hasHtml, m.html]);
+  const cidAttachments = useMemo(() => attachments.filter((a) => a.content_id && cids.has(normalizeCid(a.content_id))), [attachments, cids]);
+  // Images already shown in the body are not listed again under it.
+  const listed = asHtml ? attachments.filter((a) => !(a.inline && cidAttachments.includes(a))) : attachments;
+  const linkIds = Array.from(new Set([...(asHtml ? cidAttachments : []), ...listed.filter(canThumbnail)].map((a) => a.attachment_id))).sort();
+  const { data: links, error: linksError } = useInlineLinks(inbox, m.message_id, linkIds);
+  const cidReady = !asHtml || !cidAttachments.length || !!links || !!linksError;
+  const doc = useMemo(() => {
+    if (!asHtml || !html || !cidReady) return null;
+    const urls: Record<string, string> = {};
+    for (const a of cidAttachments) if (a.content_id && links?.[a.attachment_id]) urls[normalizeCid(a.content_id)] = links[a.attachment_id];
+    return buildMailDocument(html, urls);
+  }, [asHtml, html, cidReady, cidAttachments, links]);
 
   async function download(attId: string) {
     try {
-      const r = await api<{ download_url: string }>(`/v0/inboxes/${enc(inbox)}/messages/${m.message_id}/attachments/${attId}`);
+      const r = await api<{ download_url: string }>(attachmentPath(inbox, m.message_id, attId));
       window.open(r.download_url, "_blank", "noopener");
     } catch (err) {
       toastError(err);
@@ -155,39 +153,25 @@ export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox:
         </div>
       </header>
       <div className="mt-3">
-        {showHtml && m.html ? (
-          <HtmlBody html={m.html} />
+        {asHtml && doc ? (
+          <MailFrame doc={doc} />
+        ) : asHtml && !cidReady ? (
+          <Skeleton className="h-32 w-full" />
         ) : (
           <pre className="max-w-prose whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{shown || <span className="text-muted-foreground">(no text body)</span>}</pre>
         )}
       </div>
-      {m.attachments?.length ? (
-        <ul className="mt-3 flex flex-wrap gap-2">
-          {m.attachments.map((a) => (
-            <li key={a.attachment_id}>
-              <button
-                type="button"
-                onClick={() => download(a.attachment_id)}
-                className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs transition-colors duration-150 hover:bg-accent"
-              >
-                <FileIcon className="size-3.5 text-muted-foreground" />
-                <span className="max-w-48 truncate">{a.filename ?? "attachment"}</span>
-                <span className="text-muted-foreground">{bytes(a.size)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {hasQuote || m.html ? (
+      <AttachmentList inbox={inbox} messageId={m.message_id} attachments={listed} links={links ?? (linksError ? {} : undefined)} onDownload={download} />
+      {hasQuote || hasHtml ? (
         <div className="mt-3 flex gap-2">
-          {hasQuote && !showHtml ? (
+          {hasQuote ? (
             <Button variant="ghost" size="xs" onClick={() => setShowFull((v) => !v)}>
               {showFull ? "Hide quoted text" : "Show quoted text"}
             </Button>
           ) : null}
-          {m.html ? (
-            <Button variant="ghost" size="xs" onClick={() => setShowHtml((v) => !v)}>
-              <CodeIcon /> {showHtml ? "Plain text" : "View HTML"}
+          {hasHtml ? (
+            <Button variant="ghost" size="xs" onClick={() => setMode((v) => (v === "html" ? "text" : "html"))}>
+              {asHtml ? <TextIcon /> : <CodeIcon />} {asHtml ? "Plain text" : "Formatted"}
             </Button>
           ) : null}
         </div>

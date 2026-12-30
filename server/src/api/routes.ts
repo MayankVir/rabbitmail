@@ -367,7 +367,9 @@ export function buildRouter(): Router {
   r.get("/v0/inboxes/:inbox/messages/:msg", (c) => getMessage(c.s, c.auth, c.params.inbox, c.params.msg));
   r.patch("/v0/inboxes/:inbox/messages/:msg", (c) => updateMessage(c.s, c.auth, c.params.inbox, c.params.msg, c.json));
   r.get("/v0/inboxes/:inbox/messages/:msg/raw", (c) => getRawMessage(c.s, c.auth, c.params.inbox, c.params.msg));
-  r.get("/v0/inboxes/:inbox/messages/:msg/attachments/:att", (c) => getAttachment(c.s, c.auth, c.params.inbox, c.params.msg, c.params.att));
+  r.get("/v0/inboxes/:inbox/messages/:msg/attachments/:att", (c) =>
+    getAttachment(c.s, c.auth, c.params.inbox, c.params.msg, c.params.att, c.query.disposition === "inline"),
+  );
   r.post("/v0/inboxes/:inbox/messages/:msg/reply", (c) => idem(c, () => replyToMessage(c.s, c.auth, c.params.inbox, c.params.msg, c.json)));
   r.post("/v0/inboxes/:inbox/messages/:msg/reply-all", (c) =>
     idem(c, () => replyToMessage(c.s, c.auth, c.params.inbox, c.params.msg, c.json, true)),
@@ -379,13 +381,15 @@ export function buildRouter(): Router {
   r.get("/v0/threads/:thread", (c) => getThread(c.s, c.auth, c.params.thread));
   r.patch("/v0/threads/:thread", (c) => updateThread(c.s, c.auth, c.params.thread, c.json));
   r.delete("/v0/threads/:thread", (c) => deleteThread(c.s, c.auth, c.params.thread));
-  r.get("/v0/threads/:thread/attachments/:att", (c) => getThreadAttachment(c.s, c.auth, c.params.thread, c.params.att));
+  r.get("/v0/threads/:thread/attachments/:att", (c) =>
+    getThreadAttachment(c.s, c.auth, c.params.thread, c.params.att, undefined, c.query.disposition === "inline"),
+  );
   r.get("/v0/inboxes/:inbox/threads", (c) => listThreads(c.s, c.auth, { inbox: c.params.inbox }, listQuery(c.query), threadFilters(c.query)));
   r.get("/v0/inboxes/:inbox/threads/:thread", (c) => getThread(c.s, c.auth, c.params.thread, c.params.inbox, qBool(c.query.include_spam, true)));
   r.patch("/v0/inboxes/:inbox/threads/:thread", (c) => updateThread(c.s, c.auth, c.params.thread, c.json, c.params.inbox));
   r.delete("/v0/inboxes/:inbox/threads/:thread", (c) => deleteThread(c.s, c.auth, c.params.thread, c.params.inbox));
   r.get("/v0/inboxes/:inbox/threads/:thread/attachments/:att", (c) =>
-    getThreadAttachment(c.s, c.auth, c.params.thread, c.params.att, c.params.inbox),
+    getThreadAttachment(c.s, c.auth, c.params.thread, c.params.att, c.params.inbox, c.query.disposition === "inline"),
   );
 
   /* ---------------- drafts ---------------- */
