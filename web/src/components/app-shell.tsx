@@ -12,6 +12,7 @@ import {
   BoxesIcon,
   Building2Icon,
   CheckIcon,
+  ChevronRightIcon,
   ChevronsUpDownIcon,
   CreditCardIcon,
   CrownIcon,
@@ -32,9 +33,9 @@ import {
   WebhookIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { canManage, useApiData, useMe, usePodFilter, useRole, useSession } from "@/components/session";
 import { isUserSession } from "@/lib/api";
@@ -254,76 +255,128 @@ function MiniMeter({ label, used, limit, format = (n: number) => n.toLocaleStrin
 
 const gb = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(n >= 10 * 1024 ** 3 ? 0 : 1)}G` : n >= 1024 ** 2 ? `${Math.round(n / 1024 ** 2)}M` : `${Math.round(n / 1024)}K`);
 
-/** The plan and how much of it is used, at the bottom of the sidebar. */
+const PLAN_OPEN_KEY = "rm.plan-card-open";
+
+/**
+ * The plan and how much of it is used, at the bottom of the sidebar. Folded, it shows only the
+ * meter closest to its limit, so a limit about to run out is never hidden. Remembers the choice.
+ */
 function PlanCard({ onNavigate }: { onNavigate?: () => void }) {
   const { data: b } = useApiData<Billing>("/v0/billing", { refreshInterval: 60_000 });
   const role = useRole();
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(PLAN_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   if (!b) return null;
   const name = b.plans.find((p) => p.plan === b.plan)?.name ?? b.plan.charAt(0).toUpperCase() + b.plan.slice(1);
   const top = b.plans.at(-1)?.plan;
   const canUpgrade = canManage(role) && b.self_serve && b.plan !== top;
+  const meters = [
+    { label: "Inboxes", used: b.usage.inboxes, limit: b.limits.inboxes },
+    { label: "Domains", used: b.usage.domains, limit: b.limits.domains },
+    { label: "Emails today", used: b.usage.sends_today, limit: b.limits.dailySend },
+    { label: "Emails this month", used: b.usage.sends_month, limit: b.limits.monthlySend },
+    { label: "Storage", used: b.usage.storage_bytes, limit: b.limits.storageGb === null ? null : b.limits.storageGb * 1024 ** 3, format: gb },
+  ].filter((m): m is typeof m & { limit: number } => m.limit !== null);
+  const share = (m: { used: number; limit: number }) => (m.limit ? m.used / m.limit : 1);
+  const fullest = [...meters].sort((x, y) => share(y) - share(x))[0];
+  const shown = open ? meters : fullest ? [fullest] : [];
+  const toggle = () => {
+    setOpen((v) => {
+      try {
+        localStorage.setItem(PLAN_OPEN_KEY, v ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+      return !v;
+    });
+  };
+
   return (
-    <div className="space-y-2 rounded-lg border border-sidebar-border bg-background p-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold">{name} plan</span>
-        <Link href="/billing" onClick={onNavigate} className="text-[11px] font-medium text-brand hover:underline">
+    <div className="rounded-lg border border-sidebar-border bg-background">
+      <div className="flex items-center gap-1 pr-2.5">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-2 pl-2.5 text-left text-xs font-semibold outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
+          <span className="truncate">{name} plan</span>
+        </button>
+        <Link href="/billing" onClick={onNavigate} className="shrink-0 text-[11px] font-medium text-brand hover:underline">
           {canUpgrade ? "Upgrade" : "Details"}
         </Link>
       </div>
-      <MiniMeter label="Inboxes" used={b.usage.inboxes} limit={b.limits.inboxes} />
-      <MiniMeter label="Domains" used={b.usage.domains} limit={b.limits.domains} />
-      <MiniMeter label="Emails today" used={b.usage.sends_today} limit={b.limits.dailySend} />
-      <MiniMeter label="Emails this month" used={b.usage.sends_month} limit={b.limits.monthlySend} />
-      <MiniMeter label="Storage" used={b.usage.storage_bytes} limit={b.limits.storageGb === null ? null : b.limits.storageGb * 1024 ** 3} format={gb} />
+      {shown.length ? (
+        <div className="space-y-2 px-2.5 pb-2.5">
+          {shown.map((m) => (
+            <MiniMeter key={m.label} label={m.label} used={m.used} limit={m.limit} format={m.format} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
 
+/** Who is signed in, with the theme switch and sign out, in one card. */
 function OrgFooter({ onNavigate }: { onNavigate?: () => void }) {
   const { data: org } = useApiData<Organization>("/v0/organizations");
+  const { data: me } = useMe();
   const { signOut, session } = useSession();
   const { resolvedTheme, setTheme } = useTheme();
   const router = useRouter();
+  const user = me?.user ?? session?.user ?? null;
+  const name = user ? user.username : org?.name;
+  const sub = user ? (user.email ?? "") : "Signed in with an API key";
+  const dark = resolvedTheme === "dark";
+
   return (
-    <div className="space-y-3 border-t border-sidebar-border pt-3">
+    <div className="space-y-2 border-t border-sidebar-border pt-3">
       <PlanCard onNavigate={onNavigate} />
-      <div className="px-2">
-        {org ? (
+      <div className="flex items-center gap-2.5 rounded-lg border border-sidebar-border bg-background p-2">
+        {name ? (
           <>
-            <p className="truncate text-sm font-medium">{session?.user ? session.user.username : org.name}</p>
-            <div className="mt-1 flex items-center gap-2">
-              <Badge variant="outline" className="font-mono text-[11px] capitalize">
-                {session?.user ? (session.user.is_superadmin ? "superadmin" : "user") : org.plan}
-              </Badge>
-              <span className="truncate font-mono text-[11px] text-muted-foreground">{session?.baseUrl.replace(/^https?:\/\//, "")}</span>
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand/15 text-xs font-semibold text-brand uppercase" aria-hidden>
+              {name.slice(0, 1)}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm leading-tight font-medium">{name}</p>
+              {sub ? <p className="truncate text-[11px] text-muted-foreground" title={sub}>{sub}</p> : null}
             </div>
           </>
         ) : (
-          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-8 flex-1" />
         )}
-      </div>
-      <div className="flex gap-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="flex-1 justify-start text-muted-foreground"
-          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-        >
-          {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
-          {resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Sign out"
-          className="text-muted-foreground"
-          onClick={() => {
-            signOut();
-            router.replace("/login");
-          }}
-        >
-          <LogOutIcon />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={dark ? "Switch to light mode" : "Switch to dark mode"} className="shrink-0 text-muted-foreground" onClick={() => setTheme(dark ? "light" : "dark")}>
+              {dark ? <SunIcon /> : <MoonIcon />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{dark ? "Light mode" : "Dark mode"}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Sign out"
+              className="shrink-0 text-muted-foreground hover:text-destructive"
+              onClick={() => {
+                signOut();
+                router.replace("/login");
+              }}
+            >
+              <LogOutIcon />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Sign out</TooltipContent>
+        </Tooltip>
       </div>
     </div>
   );
