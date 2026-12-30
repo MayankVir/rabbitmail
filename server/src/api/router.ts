@@ -1,7 +1,7 @@
 /** Framework-free HTTP router shared by the Lambda handler and the local dev server. */
 import { timingSafeEqual } from "node:crypto";
 import type { Services } from "../lib/services";
-import { ApiError, badRequest, unauthorized } from "../lib/errors";
+import { ApiError, badRequest, unauthorized, isDbUnavailableError, serviceUnavailable } from "../lib/errors";
 import { authenticate, type Auth } from "../domain/auth";
 import { planOf } from "../domain/orgs";
 import { SESSION_PREFIX, userForSession } from "../domain/users";
@@ -176,6 +176,12 @@ export class Router {
       if (e instanceof ApiError) {
         if (e.status === 429 && typeof e.extra?.retry_after_sec === "number") headers["retry-after"] = String(e.extra.retry_after_sec);
         return { status: e.status, headers, body: JSON.stringify(e.toJSON()) };
+      }
+      // The database was busy or unreachable: say so and ask for a retry, rather than a 500.
+      if (isDbUnavailableError(e)) {
+        s.log("warn", "database unavailable", { method: req.method, path: req.path, error: String(e?.message ?? e) });
+        headers["retry-after"] = "5";
+        return { status: 503, headers, body: JSON.stringify(serviceUnavailable().toJSON()) };
       }
       s.log("error", "unhandled error", { method: req.method, path: req.path, error: String(e?.stack ?? e) });
       return { status: 500, headers, body: JSON.stringify({ name: "ServerError", code: "internal_error", message: "Internal server error" }) };

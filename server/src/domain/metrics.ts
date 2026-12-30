@@ -317,8 +317,9 @@ export async function snapshotUsage(s: Services) {
   const now = s.now();
   const takenAt = new Date(Math.floor(now.getTime() / 3600_000) * 3600_000);
   const scopes: MetricsScope[] = [
-    ...(await s.db.query<{ id: string }>("SELECT id FROM organizations")).map((r) => ({ type: "org" as const, id: r.id })),
-    ...(await s.db.query<{ id: string }>("SELECT id FROM pods")).map((r) => ({ type: "pod" as const, id: r.id })),
+    // Staging copies made while importing are not customers; their usage is never shown.
+    ...(await s.db.query<{ id: string }>("SELECT id FROM organizations WHERE staging_for IS NULL")).map((r) => ({ type: "org" as const, id: r.id })),
+    ...(await s.db.query<{ id: string }>("SELECT p.id FROM pods p JOIN organizations o ON o.id = p.org_id WHERE o.staging_for IS NULL")).map((r) => ({ type: "pod" as const, id: r.id })),
     ...(
       await s.db.query<{ id: string }>(
         "SELECT DISTINCT inbox_id AS id FROM events WHERE inbox_id IS NOT NULL AND created_at > $1::timestamptz - interval '2 hours'",

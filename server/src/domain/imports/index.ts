@@ -326,6 +326,9 @@ export async function applyImport(s: Services, a: Auth, id: string) {
   const S = r.staging_org_id;
   const T = r.org_id;
   await s.db.tx(async (db) => {
+    // Moving a large import takes minutes, far past the API's 25s statement limit (lib/postgres.ts).
+    await db.exec("SET LOCAL statement_timeout = '30min'");
+    await db.exec("SET LOCAL lock_timeout = '2min'");
     // Pods already here (same client_id) absorb their staged twins.
     for (const table of ["domains", "inboxes", "threads", "messages", "drafts", "events", "list_entries"]) {
       await db.exec(

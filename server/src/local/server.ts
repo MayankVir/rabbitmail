@@ -5,7 +5,7 @@
  *    loops back through the real inbound pipeline, so agents can email each other.
  *  - POST /local/inbound simulates mail from the outside world.
  */
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -15,7 +15,8 @@ import { NodeDns, S3Blob, SesMailer } from "../lib/aws";
 import { configFromEnv, type Services } from "../lib/services";
 import { loadEnvFile } from "../lib/envFile";
 import { postgresDb } from "../lib/postgres";
-import { trackJob } from "../lib/dbstats";
+import { runExclusive, trackJob } from "../lib/dbstats";
+import { ensureIndexes } from "../lib/indexes";
 import { buildRouter } from "../api/routes";
 import { fanoutEvent, processDueDeliveries } from "../domain/webhooks";
 import { handleSesEvent } from "../domain/sesEvents";
@@ -158,21 +159,28 @@ async function main() {
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
   }
 
-  // trackJob records each job's run time for GET /admin/db/activity; the jobs themselves are unchanged.
-  setInterval(() =>
-    trackJob("minute", async () => {
-      await trackJob("sweepUnpublished", () => sweepUnpublished(s)).catch(() => undefined);
-      await trackJob("processDueDeliveries", () => processDueDeliveries(s)).catch(() => undefined);
-      await trackJob("sendDueDrafts", () => sendDueDrafts(s)).catch(() => undefined);
-      await trackJob("billingSweep", () => billingSweep(s)).catch((e) => console.error("billing", e));
-      if (useAws) {
-        await trackJob("checkPendingDomains", () => checkPendingDomains(s)).catch((e) => console.error("domain check", e));
-        await trackJob("evaluateActiveOrgs", () => evaluateActiveOrgs(s)).catch((e) => console.error("reputation", e));
-        await trackJob("evaluateActiveDomains", () => evaluateActiveDomains(s)).catch((e) => console.error("domain reputation", e));
-      }
-    }),
-  60_000);
-  setInterval(() => trackJob("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 10 * 60_000);
+  // Scheduled jobs. runExclusive skips a tick while the previous run is still going (overlapping runs
+  // once stacked up and swamped the database), and every query inside goes to the jobs' own
+  // connection pool, so jobs can never take the connections the API needs. Timings: GET /admin/db/activity.
+  setInterval(
+    () =>
+      runExclusive("minute", async () => {
+        await trackJob("sweepUnpublished", () => sweepUnpublished(s)).catch(() => undefined);
+        await trackJob("processDueDeliveries", () => processDueDeliveries(s)).catch(() => undefined);
+        await trackJob("sendDueDrafts", () => sendDueDrafts(s)).catch(() => undefined);
+        await trackJob("billingSweep", () => billingSweep(s)).catch((e) => console.error("billing", e));
+        if (useAws) {
+          await trackJob("checkPendingDomains", () => checkPendingDomains(s)).catch((e) => console.error("domain check", e));
+          await trackJob("evaluateActiveOrgs", () => evaluateActiveOrgs(s)).catch((e) => console.error("reputation", e));
+          await trackJob("evaluateActiveDomains", () => evaluateActiveDomains(s)).catch((e) => console.error("domain reputation", e));
+        }
+      }),
+    60_000,
+  );
+  // Usage is stored per hour, so every 30 minutes is plenty.
+  setInterval(() => runExclusive("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 30 * 60_000);
+  // Indexes the busy queries need, built in the background without blocking writes. See lib/indexes.ts.
+  void runExclusive("ensureIndexes", () => ensureIndexes(s)).catch((e) => console.error("indexes", e));
   // Imports run in their own loop: a step can take most of a minute and must not hold up the rest.
   let importing = false;
   setInterval(async () => {
@@ -190,7 +198,7 @@ async function main() {
   }, 15_000);
 
   const router = buildRouter();
-  createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -213,6 +221,14 @@ async function main() {
     }
     const out = await router.handle(s, { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), headers, body }, ADMIN);
     res.writeHead(out.status, out.headers).end(out.body);
+  };
+  createServer((req, res) => {
+    // Anything that escapes (a client that hung up mid-body, a bad URL) answers this request only;
+    // it must never become an unhandled rejection that takes the whole server down.
+    handle(req, res).catch((e) => {
+      console.error(JSON.stringify({ level: "error", msg: "request failed", error: String(e?.stack ?? e) }));
+      if (!res.headersSent && !res.destroyed) res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ name: "ServerError", code: "internal_error", message: "Internal server error" }));
+    });
   }).listen(PORT, () => {
     console.log(`\nRabbitMail API  http://localhost:${PORT}`);
     console.log(`Database        ${databaseUrl ? "Postgres (RM_DATABASE_URL)" : "local"}`);
@@ -223,6 +239,10 @@ async function main() {
     console.log(`Admin token     ${databaseUrl ? "(set from RM_ADMIN_TOKEN)" : ADMIN}\n`);
   });
 }
+
+// Log and keep serving: one stray rejection must not restart the container and drop every request.
+process.on("unhandledRejection", (e: any) => console.error(JSON.stringify({ level: "error", msg: "unhandled rejection", error: String(e?.stack ?? e) })));
+process.on("uncaughtException", (e: any) => console.error(JSON.stringify({ level: "error", msg: "uncaught exception", error: String(e?.stack ?? e) })));
 
 main().catch((e) => {
   console.error(e);

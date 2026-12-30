@@ -51,7 +51,7 @@ import { handleSnsPost } from "../domain/sns";
 import { rethreadOrphanReplies } from "../domain/rethread";
 import { adminBilling, cancel, cancelScheduledChange, checkout, getBilling, handleDodoWebhook, portal, refresh, resume, syncCatalog } from "../domain/billing";
 import { publishDomainDns } from "../domain/spaceship";
-import { dbActivity, enableStatementStats } from "../lib/dbstats";
+import { dbActivity, dbFailingForMs, enableStatementStats, probeDb } from "../lib/dbstats";
 import {
   addMember,
   adminCreateUser,
@@ -198,7 +198,15 @@ function metricsRoutes(r: Router, prefix: string, scope: (c: Ctx) => { podId?: s
 export function buildRouter(): Router {
   const r = new Router();
 
-  r.public("GET", "/health", async () => ({ ok: true }));
+  // Lightsail replaces the container when this fails 3 times in a row. It fails only after the database
+  // has failed every query for 90s (a quick probe runs at most every 10s), so a brief blip or a slow
+  // query never restarts the server, but a server whose connections are all dead does get replaced.
+  r.public("GET", "/health", async () => {
+    probeDb();
+    const failing = dbFailingForMs();
+    if (failing > 90_000) return { status: 503, body: { ok: false, database: "unavailable", failing_for_s: Math.round(failing / 1000) } };
+    return { ok: true };
+  });
   r.public("POST", "/", async (c) => handleSnsPost(c.s, c.json));
   r.public("POST", "/webhooks/dodo", async (c) => handleDodoWebhook(c.s, c.req.headers, c.req.body));
 

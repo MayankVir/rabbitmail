@@ -23,7 +23,10 @@ export interface RethreadMove {
 const MAX_ROUNDS = 5;
 
 async function candidates(s: Services, orgId: string): Promise<RethreadMove[]> {
-  return s.db.query<RethreadMove>(
+  // Reads every thread's first message in the org: allow longer than the API's 25s statement limit.
+  return s.db.tx(async (db) => {
+    await db.exec("SET LOCAL statement_timeout = '5min'");
+    return db.query<RethreadMove>(
     `WITH firsts AS (
        SELECT DISTINCT ON (m.thread_id) m.thread_id, m.inbox_id, m.created_at,
               array_remove(array_prepend(m.in_reply_to, m.references_ids), NULL) AS refs
@@ -42,8 +45,9 @@ async function candidates(s: Services, orgId: string): Promise<RethreadMove[]> {
           ORDER BY p.created_at DESC LIMIT 1
        ) p ON true
       WHERE cardinality(f.refs) > 0`,
-    [orgId],
-  );
+      [orgId],
+    );
+  });
 }
 
 /** Find (dry run) or join orphaned reply threads in one organization. */

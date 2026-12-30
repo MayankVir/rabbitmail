@@ -82,12 +82,13 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
   const plan = planOf(s, a.org);
   if (plan.dailySend !== null || plan.monthlySend !== null) {
     const now = s.now();
+    // Read only as far back as a limit needs: a plan with no monthly cap reads one day, not the month.
     const usage = await db.one<{ day: number; month: number }>(
       `SELECT coalesce(sum(count) FILTER (WHERE created_at > $2::timestamptz - interval '1 day'), 0)::int AS day,
               coalesce(sum(count) FILTER (WHERE created_at >= date_trunc('month', $2::timestamptz)), 0)::int AS month
          FROM events
         WHERE org_id = $1::uuid AND event_type = 'message.sent'
-          AND created_at >= least(date_trunc('month', $2::timestamptz), $2::timestamptz - interval '1 day')`,
+          AND created_at >= ${plan.monthlySend !== null ? "least(date_trunc('month', $2::timestamptz), $2::timestamptz - interval '1 day')" : "$2::timestamptz - interval '1 day'"}`,
       [a.orgId, now],
     );
     const n = recipients.length;

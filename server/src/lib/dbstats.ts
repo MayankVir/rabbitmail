@@ -52,6 +52,7 @@ interface Job {
   runs: number;
   running: number;
   overlaps: number;
+  skipped: number;
   started_at: string | null;
   last_ms: number | null;
   max_ms: number;
@@ -61,7 +62,7 @@ interface Job {
 
 /** Lets the endpoint ask Postgres directly, on a connection kept apart from the main pool. */
 export interface DbInspector {
-  pool(): { total: number; idle: number; waiting: number; max: number };
+  pool(): { total: number; idle: number; waiting: number; max: number; jobs?: { total: number; idle: number; waiting: number; max: number } };
   query(sql: string): Promise<any[]>;
 }
 
@@ -145,6 +146,45 @@ export function recordConnectWait(ms: number, timedOut: boolean, waiting: number
   }
 }
 
+/* ---------------------------- database health ---------------------------- */
+// The first failure of the current run of failures; null while queries succeed.
+let failingSince: number | null = null;
+let lastOk = Date.now();
+
+/** Called by the pool after every statement: did the database answer? */
+export function noteDbResult(ok: boolean) {
+  if (ok) {
+    failingSince = null;
+    lastOk = Date.now();
+  } else if (failingSince === null) {
+    failingSince = Date.now();
+  }
+}
+
+/** How long the database has failed every query, in ms (0 while it is answering). */
+export function dbFailingForMs(now = Date.now()): number {
+  return failingSince === null ? 0 : now - failingSince;
+}
+
+let probing: Promise<void> | null = null;
+let lastProbe = 0;
+/** A cheap SELECT 1 on the separate admin connection, at most every 10s, without waiting for it. */
+export function probeDb() {
+  if (!inspector || probing || Date.now() - lastProbe < 10_000) return;
+  lastProbe = Date.now();
+  probing = inspector
+    .query("SELECT 1")
+    .then(
+      () => noteDbResult(true),
+      () => noteDbResult(false),
+    )
+    .finally(() => (probing = null));
+}
+
+export function dbHealth() {
+  return { failing_for_ms: dbFailingForMs(), last_ok: new Date(lastOk).toISOString() };
+}
+
 export function setDbInspector(i: DbInspector) {
   inspector = i;
   if (sampler) return;
@@ -158,13 +198,36 @@ export function setDbInspector(i: DbInspector) {
   sampler.unref();
 }
 
-/** Run a background job and record how long it took, and whether the previous run was still going. */
-export async function trackJob<T>(name: string, fn: () => Promise<T>): Promise<T> {
+/** True inside trackJob/runExclusive: the database layer sends these queries to the background pool. */
+export function inBackgroundJob(): boolean {
+  return currentJob.getStore() !== undefined;
+}
+
+function jobOf(name: string): Job {
   let j = jobs.get(name);
   if (!j) {
-    j = { runs: 0, running: 0, overlaps: 0, started_at: null, last_ms: null, max_ms: 0, max_at: null, errors: 0 };
+    j = { runs: 0, running: 0, overlaps: 0, skipped: 0, started_at: null, last_ms: null, max_ms: 0, max_at: null, errors: 0 };
     jobs.set(name, j);
   }
+  return j;
+}
+
+/**
+ * Run a scheduled job unless its previous run is still going. Overlapping runs stacked up slow
+ * queries on a database that was already struggling; a skipped run just waits for the next tick.
+ */
+export async function runExclusive(name: string, fn: () => Promise<unknown>): Promise<void> {
+  const j = jobOf(name);
+  if (j.running > 0) {
+    j.skipped++;
+    return;
+  }
+  await trackJob(name, fn);
+}
+
+/** Run a background job and record how long it took, and whether the previous run was still going. */
+export async function trackJob<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const j = jobOf(name);
   if (j.running > 0) j.overlaps++;
   j.running++;
   j.runs++;
@@ -196,12 +259,18 @@ const ACTIVITY_SQL = `
    WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'
    ORDER BY xact_start NULLS LAST, query_start NULLS LAST`;
 
-const STATEMENTS_SQL = `
+const statementsSql = (order: string) => `
   SELECT calls, round(mean_exec_time)::int AS mean_ms, round(max_exec_time)::int AS max_ms,
-         round(total_exec_time)::bigint AS total_ms, left(regexp_replace(query, '\\s+', ' ', 'g'), 600) AS query
+         round(total_exec_time)::bigint AS total_ms, rows, shared_blks_hit + shared_blks_read AS blocks,
+         shared_blks_read AS blocks_read, left(regexp_replace(query, '\\s+', ' ', 'g'), 600) AS query
     FROM pg_stat_statements
    WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-   ORDER BY max_exec_time DESC LIMIT 40`;
+   ORDER BY ${order} DESC LIMIT 40`;
+
+const TABLES_SQL = `
+  SELECT relname AS table, n_live_tup AS rows, pg_total_relation_size(relid) AS bytes, seq_scan, seq_tup_read,
+         idx_scan, n_dead_tup AS dead_rows, last_autovacuum, last_autoanalyze
+    FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 25`;
 
 async function tryQuery(sql: string): Promise<{ rows?: any[]; error?: string }> {
   try {
@@ -218,6 +287,7 @@ export async function dbActivity(opts: { top?: number } = {}) {
   const report: Record<string, unknown> = {
     since: startedAt,
     slow_ms: SLOW_MS,
+    health: dbHealth(),
     pool: inspector ? { ...inspector.pool(), max_waiting_seen: maxWaiting, max_wait_ms: maxWaitMs, connect_timeouts: connectTimeouts } : null,
     jobs: Object.fromEntries(jobs),
     slowest_statements: byMax.map((s) => ({ ...s, mean_ms: Math.round(s.total_ms / s.count), total_ms: Math.round(s.total_ms) })),
@@ -229,8 +299,12 @@ export async function dbActivity(opts: { top?: number } = {}) {
   if (inspector) {
     const act = await tryQuery(ACTIVITY_SQL);
     report.postgres_connections = act.rows ?? { error: act.error };
-    const st = await tryQuery(STATEMENTS_SQL);
+    const st = await tryQuery(statementsSql("max_exec_time"));
     report.pg_stat_statements = st.rows ?? { error: st.error };
+    const load = await tryQuery(statementsSql("total_exec_time"));
+    report.pg_stat_statements_by_total = load.rows ?? { error: load.error };
+    const tables = await tryQuery(TABLES_SQL);
+    report.tables = tables.rows ?? { error: tables.error };
     const mc = await tryQuery(`SELECT current_setting('max_connections')::int AS max_connections`);
     report.postgres_max_connections = mc.rows?.[0]?.max_connections ?? null;
   }
