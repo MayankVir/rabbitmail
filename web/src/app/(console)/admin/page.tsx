@@ -19,6 +19,7 @@ import { useApi, useApiData, useMe, useRole, useSession } from "@/components/ses
 import type { AdminOrganization, AdminUser, PlanLimits } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
 
 const NONE = "__none__";
 
@@ -229,7 +230,11 @@ export default function AdminPage() {
   const { switchOrg } = useSession();
   const { mutate: refreshMe } = useMe();
   const allowed = role === "superadmin";
-  const orgs = useApiData<{ organizations: AdminOrganization[] }>(allowed ? "/admin/organizations" : null, { refreshInterval: 60_000 });
+  const [range, r, setRange] = useDateRange();
+  const orgs = useApiData<{ organizations: AdminOrganization[] }>(allowed && r ? `/admin/organizations?${r.query}` : null, {
+    refreshInterval: r?.live ? 60_000 : 0,
+    keepPreviousData: true,
+  });
   const users = useApiData<{ users: AdminUser[] }>(allowed ? "/admin/users" : null);
   const limits = useApiData<{ plans: PlanLimits[] }>(allowed ? "/admin/limits" : null);
   const [q, setQ] = useState("");
@@ -245,8 +250,8 @@ export default function AdminPage() {
       orgs: all.length,
       domains: all.reduce((n, o) => n + o.domain_count, 0),
       inboxes: all.reduce((n, o) => n + o.inbox_count, 0),
-      sent: all.reduce((n, o) => n + o.sent_24h, 0),
-      received: all.reduce((n, o) => n + o.received_24h, 0),
+      sent: all.reduce((n, o) => n + o.sent, 0),
+      received: all.reduce((n, o) => n + o.received, 0),
     };
   }, [orgs.data]);
   const planNames = limits.data?.plans.map((p) => p.plan) ?? ["free", "starter", "pro", "business", "startup", "enterprise"];
@@ -282,20 +287,23 @@ export default function AdminPage() {
         <Stat label="Organizations" value={totals.orgs} />
         <Stat label="Domains" value={totals.domains} />
         <Stat label="Inboxes" value={totals.inboxes} />
-        <Stat label="Sent, 24h" value={totals.sent} />
-        <Stat label="Received, 24h" value={totals.received} />
+        <Stat label={`Sent · ${r?.short ?? "24h"}`} value={totals.sent} />
+        <Stat label={`Received · ${r?.short ?? "24h"}`} value={totals.received} />
       </div>
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle className="text-base">Organizations</CardTitle>
-          <div className="relative w-full max-w-64">
-            <SearchIcon className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, owner or id" className="h-9 pl-8" />
+          <div className="flex flex-wrap items-center gap-2">
+            <DateRangePicker range={range} resolved={r} onChange={setRange} />
+            <div className="relative w-full max-w-64">
+              <SearchIcon className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, owner or id" className="h-9 pl-8" />
+            </div>
           </div>
         </CardHeader>
         <CardContent>
-          {orgs.isLoading ? (
+          {!orgs.data ? (
             <Skeleton className="h-48 w-full" />
           ) : !list.length ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No organizations match.</p>
@@ -308,8 +316,8 @@ export default function AdminPage() {
                     <TableHead>Plan</TableHead>
                     <TableHead className="text-right">Domains</TableHead>
                     <TableHead className="text-right">Inboxes</TableHead>
-                    <TableHead className="text-right">Sent 24h</TableHead>
-                    <TableHead className="text-right">Recv 24h</TableHead>
+                    <TableHead className="text-right">Sent</TableHead>
+                    <TableHead className="text-right">Recv</TableHead>
                     <TableHead>Owners</TableHead>
                     <TableHead className="w-32" />
                   </TableRow>
@@ -356,8 +364,8 @@ export default function AdminPage() {
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">{o.domain_count}</TableCell>
                         <TableCell className="text-right font-mono tabular-nums">{o.inbox_count}</TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">{o.sent_24h}</TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">{o.received_24h}</TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">{o.sent}</TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">{o.received}</TableCell>
                         <TableCell className="text-sm">{o.owners.length ? o.owners.join(", ") : <span className="text-muted-foreground">none</span>}</TableCell>
                         <TableCell>
                           <div className="flex items-center justify-end gap-1">

@@ -10,13 +10,7 @@ import { useApiData } from "@/components/session";
 import type { Bucket, Inbox, RatePoint, Series, UsagePoint } from "@/lib/types";
 import { bytes, percent } from "@/lib/format";
 import { enc } from "@/lib/api";
-
-const RANGES = {
-  "24h": { hours: 24, period: 3600, label: "Last 24 hours" },
-  "7d": { hours: 168, period: 6 * 3600, label: "Last 7 days" },
-  "30d": { hours: 720, period: 86400, label: "Last 30 days" },
-} as const;
-type RangeKey = keyof typeof RANGES;
+import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
 
 const OUTBOUND = ["message.sent", "message.delivered", "message.bounced", "message.complained", "message.opened"];
 const INBOUND = ["message.received", "message.received.spam", "message.received.unauthenticated", "message.received.blocked"];
@@ -27,25 +21,16 @@ function total(s: Bucket[] | undefined) {
 }
 
 export default function AnalyticsPage() {
-  const [range, setRange] = useState<RangeKey>("24h");
+  const [range, r, setRange] = useDateRange();
   const [scope, setScope] = useState(ALL);
-  // null = the API's default window (last 24 hours). Wider ranges get an explicit start, computed
-  // when the range changes (not during render) and rounded so the query key stays stable.
-  const [start, setStart] = useState<string | null>(null);
-  const r = RANGES[range];
-  const chooseRange = (k: RangeKey) => {
-    const x = RANGES[k];
-    setRange(k);
-    setStart(k === "24h" ? null : new Date(Math.floor((Date.now() - x.hours * 3600_000) / (x.period * 1000)) * x.period * 1000).toISOString());
-  };
-  const since = start ? `&start=${start}` : "";
   const base = scope === ALL ? "/v0" : `/v0/inboxes/${enc(scope)}`;
+  // Ranges that run up to now refresh; a finished range (Yesterday, a custom past range) does not change.
+  const live = r?.live ? { refreshInterval: 60_000 } : undefined;
   const { data: inboxes } = useApiData<{ inboxes: Inbox[] }>("/v0/inboxes?limit=100");
-  const { data: out } = useApiData<Series<Bucket>>(`${base}/metrics/events?event_types=${OUTBOUND.join(",")}&period=${r.period}${since}`);
-  const { data: inb } = useApiData<Series<Bucket>>(`${base}/metrics/events?event_types=${INBOUND.join(",")}&period=${r.period}${since}`);
-  const ratePeriod = range === "24h" ? 3600 : range === "7d" ? 6 * 3600 : 86400;
-  const { data: rates } = useApiData<Series<RatePoint>>(`${base}/metrics/rates?period=${ratePeriod}&window=86400${since}`);
-  const { data: usage } = useApiData<Series<UsagePoint>>(`${base}/metrics/usage?period=${r.period}${since}`);
+  const { data: out } = useApiData<Series<Bucket>>(r && `${base}/metrics/events?event_types=${OUTBOUND.join(",")}&period=${r.period}&${r.query}`, live);
+  const { data: inb } = useApiData<Series<Bucket>>(r && `${base}/metrics/events?event_types=${INBOUND.join(",")}&period=${r.period}&${r.query}`, live);
+  const { data: rates } = useApiData<Series<RatePoint>>(r?.ratesReady ? `${base}/metrics/rates?period=${r.ratePeriod}&window=86400&${r.query}` : null, live);
+  const { data: usage } = useApiData<Series<UsagePoint>>(`${base}/metrics/usage?period=3600`);
 
   const sent = total(out?.["message.sent"]);
   const delivered = total(out?.["message.delivered"]);
@@ -72,18 +57,7 @@ export default function AnalyticsPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={range} onValueChange={(v) => chooseRange(v as RangeKey)}>
-              <SelectTrigger className="w-40" aria-label="Time range">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(RANGES).map(([k, v]) => (
-                  <SelectItem key={k} value={k}>
-                    {v.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <DateRangePicker range={range} resolved={r} onChange={setRange} />
           </div>
         }
       />
@@ -106,12 +80,12 @@ export default function AnalyticsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-sm">Outbound</CardTitle>
-            <CardDescription>Sent, delivered, bounced, complained and opened</CardDescription>
+            <CardDescription>Sent, delivered, bounced, complained and opened{r ? ` · ${r.bucketLabel.toLowerCase()}, ${r.phrase}` : ""}</CardDescription>
           </CardHeader>
           <CardContent>
             {out ? (
               <EventsChart
-                spanHours={r.hours}
+                spanHours={r?.spanHours ?? 24}
                 data={zipSeries(out, OUTBOUND)}
                 config={{
                   message_sent: { label: "Sent", color: "var(--chart-2)" },
@@ -129,12 +103,12 @@ export default function AnalyticsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-sm">Inbound</CardTitle>
-            <CardDescription>Delivered to inboxes, spam, unauthenticated and blocked</CardDescription>
+            <CardDescription>Delivered to inboxes, spam, unauthenticated and blocked{r ? ` · ${r.bucketLabel.toLowerCase()}, ${r.phrase}` : ""}</CardDescription>
           </CardHeader>
           <CardContent>
             {inb ? (
               <EventsChart
-                spanHours={r.hours}
+                spanHours={r?.spanHours ?? 24}
                 data={zipSeries(inb, INBOUND)}
                 config={{
                   message_received: { label: "Received", color: "var(--chart-1)" },
@@ -153,7 +127,7 @@ export default function AnalyticsPage() {
             <CardTitle className="text-sm">Bounce and complaint rates</CardTitle>
             <CardDescription>Rolling 24-hour window. We suspend sending above 4% hard bounces or 0.1% complaints.</CardDescription>
           </CardHeader>
-          <CardContent>{rates ? <RatesChart bounce={rates.bounce ?? []} complaint={rates.complaint ?? []} spanHours={r.hours} /> : <Skeleton className="h-64 w-full" />}</CardContent>
+          <CardContent>{r && !r.ratesReady ? <p className="py-20 text-center text-sm text-muted-foreground">Not enough of this range has passed yet.</p> : rates ? <RatesChart bounce={rates.bounce ?? []} complaint={rates.complaint ?? []} spanHours={r?.spanHours ?? 24} /> : <Skeleton className="h-64 w-full" />}</CardContent>
         </Card>
         <Card>
           <CardHeader>

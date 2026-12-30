@@ -52,8 +52,9 @@ export interface AdminOrganization {
   inbox_count: number;
   member_count: number;
   api_key_count: number;
-  sent_24h: number;
-  received_24h: number;
+  /** Messages in the requested range (default: the last 24 hours). */
+  sent: number;
+  received: number;
   owners: string[];
   created_at: string;
 }
@@ -284,6 +285,15 @@ export type Series<T> = Record<string, T[]>;
 export interface Bucket {
   timestamp: string;
   count: number;
+}
+/** GET /metrics/summary: totals for one date range. bounce_rate counts hard bounces only. */
+export interface Summary {
+  start: string;
+  end: string;
+  counts: Record<string, number>;
+  hard_bounces: number;
+  bounce_rate: number | null;
+  complaint_rate: number | null;
 }
 export interface RatePoint {
   timestamp: string;

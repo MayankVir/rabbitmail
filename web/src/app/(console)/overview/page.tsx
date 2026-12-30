@@ -12,15 +12,12 @@ import { StateChip, ThreadCounters } from "@/components/thread-list";
 import { threadState } from "@/lib/conversation";
 import { EventsChart, zipSeries } from "@/components/charts";
 import { podParam, useApiData, usePodFilter } from "@/components/session";
-import type { Bucket, Organization, RatePoint, Series, Thread } from "@/lib/types";
+import type { Bucket, Organization, Series, Summary, Thread } from "@/lib/types";
+import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
 import { percent, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const TYPES = ["message.sent", "message.delivered", "message.received", "message.bounced"];
-
-function sum(s: Bucket[] | undefined) {
-  return (s ?? []).reduce((n, b) => n + b.count, 0);
-}
 
 function Stat({ label, value, hint, tone, format = "number" }: { label: string; value: number | null | undefined; hint?: string; tone?: "good" | "bad"; format?: "number" | "percent" }) {
   return (
@@ -48,16 +45,23 @@ export default function OverviewPage() {
   const { data: org } = useApiData<Organization>("/v0/organizations");
   const [podId] = usePodFilter();
   const metrics = podId ? `/v0/pods/${podId}/metrics` : "/v0/metrics";
-  const { data: events } = useApiData<Series<Bucket>>(`${metrics}/events?event_types=${TYPES.join(",")}&period=3600`, { refreshInterval: 30_000 });
-  const { data: rates } = useApiData<Series<RatePoint>>(`${metrics}/rates?period=3600&window=86400`, { refreshInterval: 60_000 });
+  const [range, r, setRange] = useDateRange();
+  // Ranges that run up to now refresh; a finished range (Yesterday, a custom past range) does not change.
+  const live = (ms: number) => (r?.live ? { refreshInterval: ms } : undefined);
+  const { data: events } = useApiData<Series<Bucket>>(r && `${metrics}/events?event_types=${TYPES.join(",")}&period=${r.period}&${r.query}`, live(30_000));
+  const { data: summary } = useApiData<Summary>(r && `${metrics}/summary?${r.query}`, live(30_000));
+  // The daily limit always compares against the last 24 hours, whatever range is picked.
+  const { data: day } = useApiData<Summary>(`${metrics}/summary`, { refreshInterval: 30_000 });
   const { data: threads } = useApiData<{ threads: Thread[] }>(`/v0/threads?limit=8&replied=true${podParam(podId)}`, { refreshInterval: 30_000 });
 
-  const sent = events ? sum(events["message.sent"]) : undefined;
-  const delivered = events ? sum(events["message.delivered"]) : undefined;
-  const received = events ? sum(events["message.received"]) : undefined;
-  const bounce = rates ? (rates.bounce?.at(-1)?.rate ?? null) : undefined;
-  const complaint = rates ? (rates.complaint?.at(-1)?.rate ?? null) : undefined;
+  const sent = summary?.counts["message.sent"];
+  const delivered = summary?.counts["message.delivered"];
+  const received = summary?.counts["message.received"];
+  const bounce = summary ? summary.bounce_rate : undefined;
+  const complaint = summary ? summary.complaint_rate : undefined;
+  const sent24h = day?.counts["message.sent"];
   const daily = org?.limits.dailySend ?? null;
+  const when = r?.short ?? "24h";
 
   return (
     <div className="space-y-6">
@@ -65,33 +69,36 @@ export default function OverviewPage() {
         title="Overview"
         description={`${org?.name ?? "This organization"}: domains, inboxes, mail volume, and anything that needs attention.`}
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link href="/analytics">
-              Open analytics <ArrowRightIcon />
-            </Link>
-          </Button>
+          <>
+            <DateRangePicker range={range} resolved={r} onChange={setRange} />
+            <Button asChild variant="outline" size="sm">
+              <Link href="/analytics">
+                Open analytics <ArrowRightIcon />
+              </Link>
+            </Button>
+          </>
         }
       />
 
       <motion.div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" variants={staggerParent} initial="hidden" animate="show">
         <Stat label="Inboxes" value={org?.inbox_count} hint={org?.limits.inboxes ? `of ${org.limits.inboxes} on ${org.plan}` : "unlimited"} />
-        <Stat label="Sent · 24h" value={sent} hint={daily ? `daily limit ${daily.toLocaleString()}` : "no daily limit"} />
-        <Stat label="Delivered · 24h" value={delivered} />
-        <Stat label="Received · 24h" value={received} />
-        <Stat label="Bounce rate" value={bounce} format="percent" tone={bounce && bounce > 0.02 ? "bad" : "good"} hint="rolling 24h, hard bounces" />
-        <Stat label="Complaint rate" value={complaint} format="percent" tone={complaint && complaint > 0.0008 ? "bad" : "good"} hint="rolling 24h" />
+        <Stat label={`Sent · ${when}`} value={sent} hint={daily ? `daily limit ${daily.toLocaleString()}` : "no daily limit"} />
+        <Stat label={`Delivered · ${when}`} value={delivered} />
+        <Stat label={`Received · ${when}`} value={received} />
+        <Stat label={`Bounce rate · ${when}`} value={bounce} format="percent" tone={bounce && bounce > 0.02 ? "bad" : "good"} hint="hard bounces / sent" />
+        <Stat label={`Complaint rate · ${when}`} value={complaint} format="percent" tone={complaint && complaint > 0.0008 ? "bad" : "good"} hint="complaints / sent" />
       </motion.div>
 
-      {daily && sent !== undefined ? (
+      {daily && sent24h !== undefined ? (
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs text-muted-foreground">
-            <span>Daily sending used</span>
+            <span>Daily sending used (last 24 hours)</span>
             <span className="font-mono tabular-nums">
-              {sent.toLocaleString()} / {daily.toLocaleString()}
+              {sent24h.toLocaleString()} / {daily.toLocaleString()}
             </span>
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={sent} aria-valuemax={daily} aria-label="Daily sending used">
-            <div className={cn("h-full rounded-full transition-[width] duration-500", sent / daily > 0.9 ? "bg-destructive" : "bg-brand")} style={{ width: `${Math.min(100, (sent / daily) * 100)}%` }} />
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={sent24h} aria-valuemax={daily} aria-label="Daily sending used">
+            <div className={cn("h-full rounded-full transition-[width] duration-500", sent24h / daily > 0.9 ? "bg-destructive" : "bg-brand")} style={{ width: `${Math.min(100, (sent24h / daily) * 100)}%` }} />
           </div>
         </div>
       ) : null}
@@ -100,12 +107,12 @@ export default function OverviewPage() {
         <Card className="xl:col-span-2">
           <CardHeader>
             <CardTitle className="text-sm">Mail volume</CardTitle>
-            <CardDescription>Hourly, last 24 hours</CardDescription>
+            <CardDescription>{r ? `${r.bucketLabel}, ${r.phrase}` : "\u00a0"}</CardDescription>
           </CardHeader>
           <CardContent>
             {events ? (
               <EventsChart
-                spanHours={24}
+                spanHours={r?.spanHours ?? 24}
                 data={zipSeries(events, TYPES)}
                 config={{
                   message_sent: { label: "Sent", color: "var(--chart-2)" },
