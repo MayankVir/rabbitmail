@@ -75,7 +75,8 @@ export function DateRangePicker({ range, resolved, onChange }: { range: DateRang
           <CalendarIcon className="text-muted-foreground" />
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        {/* Opens below the button: centred on the selected item, the top options went off screen. */}
+        <SelectContent position="popper" align="end">
           {ORDER.map((p) => (
             <SelectItem key={p} value={p}>
               {PRESETS[p].label}

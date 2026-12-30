@@ -17,7 +17,7 @@ import { enc } from "@/lib/api";
 import { dateTime, displayName, initials, parseAddress, shortTime, span } from "@/lib/format";
 import { conversationSteps, replyLatency, threadState, type Step, type StepKind } from "@/lib/conversation";
 import { AnimatePresence, EASE, motion } from "@/components/motion";
-import { AttachmentList, MailFrame, attachmentPath, canThumbnail, useInlineLinks } from "@/components/mail-body";
+import { AttachmentList, MailFrame, attachmentPath, useInlineLinks } from "@/components/mail-body";
 import { buildMailDocument, normalizeCid, referencedCids } from "@/lib/mail-html";
 import { cn } from "@/lib/utils";
 
@@ -91,7 +91,8 @@ export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox:
   const cidAttachments = useMemo(() => attachments.filter((a) => a.content_id && cids.has(normalizeCid(a.content_id))), [attachments, cids]);
   // Images already shown in the body are not listed again under it.
   const listed = asHtml ? attachments.filter((a) => !(a.inline && cidAttachments.includes(a))) : attachments;
-  const linkIds = Array.from(new Set([...(asHtml ? cidAttachments : []), ...listed.filter(canThumbnail)].map((a) => a.attachment_id))).sort();
+  // Only images that are part of the body load with the mail; listed attachments load when clicked.
+  const linkIds = asHtml ? cidAttachments.map((a) => a.attachment_id).sort() : [];
   const { data: links, error: linksError } = useInlineLinks(inbox, m.message_id, linkIds);
   const cidReady = !asHtml || !cidAttachments.length || !!links || !!linksError;
   const doc = useMemo(() => {
@@ -161,7 +162,7 @@ export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox:
           <pre className="max-w-prose whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{shown || <span className="text-muted-foreground">(no text body)</span>}</pre>
         )}
       </div>
-      <AttachmentList inbox={inbox} messageId={m.message_id} attachments={listed} links={links ?? (linksError ? {} : undefined)} onDownload={download} />
+      <AttachmentList inbox={inbox} messageId={m.message_id} attachments={listed} onDownload={download} />
       {hasQuote || hasHtml ? (
         <div className="mt-3 flex gap-2">
           {hasQuote ? (
