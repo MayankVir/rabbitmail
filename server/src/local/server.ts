@@ -15,6 +15,7 @@ import { NodeDns, S3Blob, SesMailer } from "../lib/aws";
 import { configFromEnv, type Services } from "../lib/services";
 import { loadEnvFile } from "../lib/envFile";
 import { postgresDb } from "../lib/postgres";
+import { trackJob } from "../lib/dbstats";
 import { buildRouter } from "../api/routes";
 import { fanoutEvent, processDueDeliveries } from "../domain/webhooks";
 import { handleSesEvent } from "../domain/sesEvents";
@@ -157,25 +158,28 @@ async function main() {
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
   }
 
-  setInterval(async () => {
-    await sweepUnpublished(s).catch(() => undefined);
-    await processDueDeliveries(s).catch(() => undefined);
-    await sendDueDrafts(s).catch(() => undefined);
-    await billingSweep(s).catch((e) => console.error("billing", e));
-    if (useAws) {
-      await checkPendingDomains(s).catch((e) => console.error("domain check", e));
-      await evaluateActiveOrgs(s).catch((e) => console.error("reputation", e));
-      await evaluateActiveDomains(s).catch((e) => console.error("domain reputation", e));
-    }
-  }, 60_000);
-  setInterval(() => snapshotUsage(s).catch(() => undefined), 10 * 60_000);
+  // trackJob records each job's run time for GET /admin/db/activity; the jobs themselves are unchanged.
+  setInterval(() =>
+    trackJob("minute", async () => {
+      await trackJob("sweepUnpublished", () => sweepUnpublished(s)).catch(() => undefined);
+      await trackJob("processDueDeliveries", () => processDueDeliveries(s)).catch(() => undefined);
+      await trackJob("sendDueDrafts", () => sendDueDrafts(s)).catch(() => undefined);
+      await trackJob("billingSweep", () => billingSweep(s)).catch((e) => console.error("billing", e));
+      if (useAws) {
+        await trackJob("checkPendingDomains", () => checkPendingDomains(s)).catch((e) => console.error("domain check", e));
+        await trackJob("evaluateActiveOrgs", () => evaluateActiveOrgs(s)).catch((e) => console.error("reputation", e));
+        await trackJob("evaluateActiveDomains", () => evaluateActiveDomains(s)).catch((e) => console.error("domain reputation", e));
+      }
+    }),
+  60_000);
+  setInterval(() => trackJob("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 10 * 60_000);
   // Imports run in their own loop: a step can take most of a minute and must not hold up the rest.
   let importing = false;
   setInterval(async () => {
     if (importing) return;
     importing = true;
     try {
-      while ((await runImports(s, { budgetMs: 45_000 })).ran) {
+      while ((await trackJob("runImports", () => runImports(s, { budgetMs: 45_000 }))).ran) {
         /* keep going while there is work */
       }
     } catch (e) {

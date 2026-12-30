@@ -51,6 +51,7 @@ import { handleSnsPost } from "../domain/sns";
 import { rethreadOrphanReplies } from "../domain/rethread";
 import { adminBilling, cancel, cancelScheduledChange, checkout, getBilling, handleDodoWebhook, portal, refresh, resume, syncCatalog } from "../domain/billing";
 import { publishDomainDns } from "../domain/spaceship";
+import { dbActivity, enableStatementStats } from "../lib/dbstats";
 import {
   addMember,
   adminCreateUser,
@@ -238,6 +239,9 @@ export function buildRouter(): Router {
   // Plan limits are platform settings, so they are admin-token only. An org key must never change its own limits.
   r.admin("GET", "/admin/limits", async (c) => listLimits(c.s));
   r.admin("PATCH", "/admin/limits", async (c) => updateLimits(c.s, c.json));
+  // What the database connections are doing: slow statements, pool use, running queries. See lib/dbstats.ts.
+  r.admin("GET", "/admin/db/activity", async (c) => dbActivity({ top: Number(c.query.top) || undefined }));
+  r.admin("POST", "/admin/db/query-stats", async () => enableStatementStats());
   r.admin("GET", "/admin/billing", async (c) => adminBilling(c.s));
   r.admin("POST", "/admin/billing/sync", async (c) => syncCatalog(c.s, { force: true }));
 
