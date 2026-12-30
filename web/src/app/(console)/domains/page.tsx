@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/loading";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfirmDelete, CopyButton, EmptyState, PageHeader, Pager, StatusBadge, toastError, SegmentedTabs } from "@/components/common";
@@ -301,7 +301,7 @@ export default function DomainsPage() {
     <div className="space-y-6">
       <PageHeader title="Domains" description="Custom domains for sending and receiving. Each gets DKIM signing, a bounce subdomain and a DMARC policy." actions={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       {isLoading ? (
-        <Skeleton className="h-64 w-full" />
+        <TableSkeleton columns={["Domain", "Status", "DNS records", "Inboxes", "Added", ""]} />
       ) : !domains.length && !status && page === 0 ? (
         <EmptyState icon={<GlobeIcon />} title="No custom domains" description="Inboxes use the shared domain until you add your own." action={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       ) : (

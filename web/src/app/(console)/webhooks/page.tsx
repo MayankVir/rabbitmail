@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CardsSkeleton, ListSkeleton } from "@/components/loading";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfirmDelete, CopyButton, EmptyState, PageHeader, StatusBadge, toastError } from "@/components/common";
@@ -130,7 +130,7 @@ function Deliveries({ webhookId }: { webhookId: string }) {
       </button>
       {open ? (
         isLoading ? (
-          <Skeleton className="mt-2 h-16 w-full" />
+          <ListSkeleton rows={3} icon={false} className="mt-2 rounded-md border border-border" />
         ) : !data?.deliveries.length ? (
           <p className="mt-2 text-xs text-muted-foreground">No deliveries yet.</p>
         ) : (
@@ -260,7 +260,7 @@ export default function WebhooksPage() {
         actions={<CreateWebhookDialog onCreated={() => mutate()} />}
       />
       {isLoading ? (
-        <Skeleton className="h-40 w-full" />
+        <CardsSkeleton count={2} />
       ) : !data?.webhooks.length ? (
         <EmptyState icon={<WebhookIcon />} title="No endpoints yet" description="Add an endpoint to react to new mail, deliveries and bounces as they happen." action={<CreateWebhookDialog onCreated={() => mutate()} />} />
       ) : (

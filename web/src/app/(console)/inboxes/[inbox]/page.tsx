@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CardsSkeleton, ListSkeleton } from "@/components/loading";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDelete, CopyButton, EmptyState, SegmentedTabs, StatusBadge, toastError } from "@/components/common";
 import { ThreadRows } from "@/components/thread-list";
@@ -57,7 +58,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
       <div className="mt-2 min-h-0 flex-1 overflow-y-auto">
         {search ? (
           !results ? (
-            <Skeleton className="h-20 w-full" />
+            <ListSkeleton rows={3} icon={false} />
           ) : results.messages.length === 0 ? (
             <p className="px-2 py-6 text-center text-sm text-muted-foreground">No messages match.</p>
           ) : (
@@ -75,11 +76,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
             </ul>
           )
         ) : isLoading ? (
-          <div className="space-y-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-14 w-full" />
-            ))}
-          </div>
+          <ListSkeleton rows={7} icon={false} />
         ) : !data?.threads.length ? (
           <p className="px-2 py-10 text-center text-sm text-muted-foreground">No threads here.</p>
         ) : (
@@ -94,7 +91,7 @@ function DraftsTab({ inbox }: { inbox: string }) {
   const api = useApi();
   const { data, mutate } = useApiData<{ drafts: Draft[] }>(`/v0/inboxes/${enc(inbox)}/drafts?limit=50`);
   const [sending, setSending] = useState<string | null>(null);
-  if (!data) return <Skeleton className="h-40 w-full" />;
+  if (!data) return <CardsSkeleton count={2} />;
   if (!data.drafts.length)
     return <EmptyState icon={<FileTextIcon />} title="No drafts" description="Agents can save drafts for a person to review. Approved drafts are sent from here." />;
   return (

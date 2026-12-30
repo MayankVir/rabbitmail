@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CardsSkeleton } from "@/components/loading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDelete, PageHeader, toastError } from "@/components/common";
 import { canManage, useApi, useApiData, useRole } from "@/components/session";
@@ -134,7 +135,7 @@ function BillingView() {
   }, [wanted, b, editable, router, api, mutate]);
 
   if (error) return <p className="text-sm text-destructive">{error instanceof Error ? error.message : String(error)}</p>;
-  if (!b) return <Skeleton className="h-96 w-full" />;
+  if (!b) return <CardsSkeleton count={3} lines={3} />;
 
   const sub = b.subscription;
   const live = !!sub && ["active", "on_hold", "past_due", "paused"].includes(sub.status ?? "");

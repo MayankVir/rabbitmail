@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/loading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -147,7 +148,7 @@ function Members({ editable }: { editable: boolean }) {
           </form>
         ) : null}
         {isLoading ? (
-          <Skeleton className="h-24 w-full" />
+          <TableSkeleton columns={["User", "Role", "Joined", ""]} rows={3} bordered={false} />
         ) : !data?.members.length ? (
           <p className="text-sm text-muted-foreground">No members yet. This organization is only reached with API keys.</p>
         ) : (

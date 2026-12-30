@@ -162,6 +162,10 @@
   from { background-position: 150% 0; }
   to { background-position: -50% 0; }
 }
+@keyframes rm-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
 @keyframes rm-float {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
@@ -179,10 +183,17 @@
   font-family: var(--font-sora);
 }
 
-@utility shimmer {
-  background-image: linear-gradient(90deg, var(--muted) 0%, color-mix(in oklch, var(--muted), var(--foreground) 6%) 50%, var(--muted) 100%);
+@utility skeleton-shimmer {
+  /* A visible grey bar (on cards and on the page background alike) with a lighter band sweeping across. */
+  --shimmer-base: color-mix(in oklch, var(--muted), var(--foreground) 7%);
+  --shimmer-glow: color-mix(in oklch, var(--muted), var(--background) 55%);
+  background-image: linear-gradient(90deg, var(--shimmer-base) 0%, var(--shimmer-base) 35%, var(--shimmer-glow) 50%, var(--shimmer-base) 65%, var(--shimmer-base) 100%);
   background-size: 200% 100%;
   animation: rm-shimmer 1.4s ease-in-out infinite;
+}
+/* A short bar that sweeps across its track, for "loading newer data". */
+@utility animate-indeterminate {
+  animation: rm-indeterminate 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 @utility animate-float {
   animation: rm-float 3.2s ease-in-out infinite;

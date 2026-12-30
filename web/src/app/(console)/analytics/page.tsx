@@ -10,11 +10,16 @@ import { useApiData } from "@/components/session";
 import type { Bucket, Inbox, RatePoint, Series, UsagePoint } from "@/lib/types";
 import { bytes, percent } from "@/lib/format";
 import { enc } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
+import { NumberTicker } from "@/components/ui/number-ticker";
+import { ChartSkeleton, Refreshing, TilesSkeleton, refreshing } from "@/components/loading";
 
 const OUTBOUND = ["message.sent", "message.delivered", "message.bounced", "message.complained", "message.opened"];
 const INBOUND = ["message.received", "message.received.spam", "message.received.unauthenticated", "message.received.blocked"];
 const ALL = "__all__";
+
+const asPercent = (n: number) => percent(n, 1);
 
 function total(s: Bucket[] | undefined) {
   return (s ?? []).reduce((n, b) => n + b.count, 0);
@@ -25,12 +30,14 @@ export default function AnalyticsPage() {
   const [scope, setScope] = useState(ALL);
   const base = scope === ALL ? "/v0" : `/v0/inboxes/${enc(scope)}`;
   // Ranges that run up to now refresh; a finished range (Yesterday, a custom past range) does not change.
-  const live = r?.live ? { refreshInterval: 60_000 } : undefined;
+  // A new range or scope keeps the last numbers and charts on screen until its own data arrives.
+  const opts = { keepPreviousData: true, ...(r?.live ? { refreshInterval: 60_000 } : {}) };
   const { data: inboxes } = useApiData<{ inboxes: Inbox[] }>("/v0/inboxes?limit=100");
-  const { data: out } = useApiData<Series<Bucket>>(r && `${base}/metrics/events?event_types=${OUTBOUND.join(",")}&period=${r.period}&${r.query}`, live);
-  const { data: inb } = useApiData<Series<Bucket>>(r && `${base}/metrics/events?event_types=${INBOUND.join(",")}&period=${r.period}&${r.query}`, live);
-  const { data: rates } = useApiData<Series<RatePoint>>(r?.ratesReady ? `${base}/metrics/rates?period=${r.ratePeriod}&window=86400&${r.query}` : null, live);
-  const { data: usage } = useApiData<Series<UsagePoint>>(`${base}/metrics/usage?period=3600`);
+  const outQ = useApiData<Series<Bucket>>(r && `${base}/metrics/events?event_types=${OUTBOUND.join(",")}&period=${r.period}&${r.query}`, opts);
+  const inbQ = useApiData<Series<Bucket>>(r && `${base}/metrics/events?event_types=${INBOUND.join(",")}&period=${r.period}&${r.query}`, opts);
+  const ratesQ = useApiData<Series<RatePoint>>(r?.ratesReady ? `${base}/metrics/rates?period=${r.ratePeriod}&window=86400&${r.query}` : null, opts);
+  const usageQ = useApiData<Series<UsagePoint>>(`${base}/metrics/usage?period=3600`, { keepPreviousData: true });
+  const [out, inb, rates, usage] = [outQ.data, inbQ.data, ratesQ.data, usageQ.data];
 
   const sent = total(out?.["message.sent"]);
   const delivered = total(out?.["message.delivered"]);
@@ -64,14 +71,16 @@ export default function AnalyticsPage() {
 
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
-          { k: "Sent", v: out ? sent.toLocaleString() : null },
-          { k: "Delivery rate", v: out ? (sent ? percent(delivered / sent, 1) : "—") : null },
-          { k: "Open rate", v: out ? (sent ? percent(opened / sent, 1) : "—") : null, hint: "tracked sends only" },
-          { k: "Received", v: inb ? total(inb["message.received"]).toLocaleString() : null },
+          { k: "Sent", q: outQ, v: out ? sent : undefined },
+          { k: "Delivery rate", q: outQ, v: out ? (sent ? delivered / sent : null) : undefined, pct: true },
+          { k: "Open rate", q: outQ, v: out ? (sent ? opened / sent : null) : undefined, pct: true },
+          { k: "Received", q: inbQ, v: inb ? total(inb["message.received"]) : undefined },
         ].map((s) => (
           <div key={s.k} className="rounded-lg border border-border bg-card px-4 py-3">
             <dt className="text-[13px] font-medium text-muted-foreground">{s.k}</dt>
-            <dd className="mt-1 font-heading text-2xl font-bold tracking-[-0.03em]">{s.v ?? <Skeleton className="h-7 w-16" />}</dd>
+            <dd className={cn("mt-1 font-heading text-2xl font-bold tracking-[-0.03em] transition-opacity duration-200", refreshing(s.q) && "opacity-50 delay-150")}>
+              {s.v === undefined ? <Skeleton className="h-8 w-16" /> : s.v === null ? "—" : <NumberTicker value={s.v} format={s.pct ? asPercent : undefined} />}
+            </dd>
           </div>
         ))}
       </dl>
@@ -84,6 +93,7 @@ export default function AnalyticsPage() {
           </CardHeader>
           <CardContent>
             {out ? (
+              <Refreshing active={refreshing(outQ)}>
               <EventsChart
                 spanHours={r?.spanHours ?? 24}
                 data={zipSeries(out, OUTBOUND)}
@@ -95,8 +105,9 @@ export default function AnalyticsPage() {
                   message_opened: { label: "Opened", color: "var(--chart-5)" },
                 }}
               />
+              </Refreshing>
             ) : (
-              <Skeleton className="h-64 w-full" />
+              <ChartSkeleton legend={5} />
             )}
           </CardContent>
         </Card>
@@ -107,6 +118,7 @@ export default function AnalyticsPage() {
           </CardHeader>
           <CardContent>
             {inb ? (
+              <Refreshing active={refreshing(inbQ)}>
               <EventsChart
                 spanHours={r?.spanHours ?? 24}
                 data={zipSeries(inb, INBOUND)}
@@ -117,8 +129,9 @@ export default function AnalyticsPage() {
                   message_received_blocked: { label: "Blocked", color: "var(--chart-5)" },
                 }}
               />
+              </Refreshing>
             ) : (
-              <Skeleton className="h-64 w-full" />
+              <ChartSkeleton />
             )}
           </CardContent>
         </Card>
@@ -127,7 +140,7 @@ export default function AnalyticsPage() {
             <CardTitle className="text-sm">Bounce and complaint rates</CardTitle>
             <CardDescription>Rolling 24-hour window. We suspend sending above 4% hard bounces or 0.1% complaints.</CardDescription>
           </CardHeader>
-          <CardContent>{r && !r.ratesReady ? <p className="py-20 text-center text-sm text-muted-foreground">Not enough of this range has passed yet.</p> : rates ? <RatesChart bounce={rates.bounce ?? []} complaint={rates.complaint ?? []} spanHours={r?.spanHours ?? 24} /> : <Skeleton className="h-64 w-full" />}</CardContent>
+          <CardContent>{r && !r.ratesReady ? <p className="py-20 text-center text-sm text-muted-foreground">Not enough of this range has passed yet.</p> : rates ? <Refreshing active={refreshing(ratesQ)}><RatesChart bounce={rates.bounce ?? []} complaint={rates.complaint ?? []} spanHours={r?.spanHours ?? 24} /></Refreshing> : <ChartSkeleton legend={2} />}</CardContent>
         </Card>
         <Card>
           <CardHeader>
@@ -136,6 +149,7 @@ export default function AnalyticsPage() {
           </CardHeader>
           <CardContent>
             {usage ? (
+              <Refreshing active={refreshing(usageQ)}>
               <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
                 {[
                   ["Storage", latest("storage_bytes") !== undefined ? bytes(latest("storage_bytes")!) : "—"],
@@ -153,8 +167,9 @@ export default function AnalyticsPage() {
                     </div>
                   ))}
               </dl>
+              </Refreshing>
             ) : (
-              <Skeleton className="h-48 w-full" />
+              <TilesSkeleton />
             )}
           </CardContent>
         </Card>

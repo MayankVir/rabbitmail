@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ListSkeleton } from "@/components/loading";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader, StatusBadge } from "@/components/common";
 import { useApiData } from "@/components/session";
@@ -17,7 +17,7 @@ function Section({ title, description, loading, empty, children }: { title: stri
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
-        {loading ? <Skeleton className="h-16 w-full" /> : empty ? <p className="text-sm text-muted-foreground">None right now.</p> : children}
+        {loading ? <ListSkeleton rows={2} icon={false} /> : empty ? <p className="text-sm text-muted-foreground">None right now.</p> : children}
       </CardContent>
     </Card>
   );

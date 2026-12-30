@@ -5,7 +5,7 @@ import { BoxesIcon, CheckIcon, ChevronRightIcon, Loader2Icon, PencilIcon, PlusIc
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/loading";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ConfirmDelete, CopyButton, EmptyState, Mono, PageHeader, toastError } from "@/components/common";
 import { canManage, useApi, useApiData, usePodFilter, useRole } from "@/components/session";
@@ -127,7 +127,7 @@ export default function PodsPage() {
         </form>
       ) : null}
       {!data ? (
-        <Skeleton className="h-32 w-full" />
+        <TableSkeleton columns={["Name", "Source", "Domains", "Inboxes", "Threads", "Updated", ""]} rows={3} />
       ) : !data.pods.length ? (
         <EmptyState
           icon={<BoxesIcon />}

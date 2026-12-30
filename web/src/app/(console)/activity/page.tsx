@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ActivityIcon } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Refreshing, TableSkeleton, refreshing } from "@/components/loading";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/common";
@@ -19,7 +19,9 @@ export default function ActivityPage() {
   const [type, setType] = useState(ALL);
   const [range, r, setRange] = useDateRange();
   const query = type === ALL ? "" : `&event_type=${encodeURIComponent(type)}`;
-  const { data, isLoading } = useApiData<{ events: ActivityEvent[] }>(r && `/v0/events?limit=${LIMIT}&${r.query}${query}`, r?.live ? { refreshInterval: 15_000 } : undefined);
+  // A new range or event type keeps the last list on screen until its own events arrive.
+  const q = useApiData<{ events: ActivityEvent[] }>(r && `/v0/events?limit=${LIMIT}&${r.query}${query}`, { keepPreviousData: true, ...(r?.live ? { refreshInterval: 15_000 } : {}) });
+  const { data } = q;
 
   return (
     <div className="space-y-6">
@@ -45,12 +47,12 @@ export default function ActivityPage() {
           </>
         }
       />
-      {isLoading || !data ? (
-        <Skeleton className="h-40 w-full" />
+      {!data ? (
+        <TableSkeleton columns={["When", "Event", "What"]} rows={8} />
       ) : data.events.length === 0 ? (
         <EmptyState icon={<ActivityIcon />} title="No events in this range" description="Sends, bounces and domain checks show up here as they happen. Try a wider date range." />
       ) : (
-        <div className="space-y-2">
+        <Refreshing active={refreshing(q)} className="space-y-2">
           {data.events.length >= LIMIT ? (
             <p className="text-xs text-muted-foreground">Showing the newest {LIMIT} events in this range. Pick a shorter range or one event type to see the rest.</p>
           ) : null}
@@ -78,7 +80,7 @@ export default function ActivityPage() {
               </TableBody>
             </Table>
           </div>
-        </div>
+        </Refreshing>
       )}
     </div>
   );

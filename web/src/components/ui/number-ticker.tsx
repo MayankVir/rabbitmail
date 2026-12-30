@@ -1,74 +1,73 @@
 "use client"
 
 import { useEffect, useRef, type ComponentPropsWithoutRef } from "react"
-import { useInView, useMotionValue, useSpring } from "motion/react"
+import { animate, useInView, useReducedMotion } from "motion/react"
 
 import { cn } from "@/lib/utils"
 
-interface NumberTickerProps extends ComponentPropsWithoutRef<"span"> {
+interface NumberTickerProps extends Omit<ComponentPropsWithoutRef<"span">, "children"> {
   value: number
-  startValue?: number
-  direction?: "up" | "down"
+  /** Seconds for the first count up from zero. Later changes take 70% of this. */
+  duration?: number
   delay?: number
   decimalPlaces?: number
+  /** Formats each frame, e.g. as a percentage. Defaults to a grouped number. */
+  format?: (n: number) => string
 }
 
-export function NumberTicker({
-  value,
-  startValue = 0,
-  direction = "up",
-  delay = 0,
-  className,
-  decimalPlaces = 0,
-  ...props
-}: NumberTickerProps) {
+// Fast at the start, gentle at the end: the number lands quickly without a slow crawl.
+const EASE_OUT = [0.16, 1, 0.3, 1] as const
+
+/**
+ * Counts up to `value` once it scrolls into view, in about half a second. When the value changes
+ * later (a refresh or a new date range) it moves from the number on screen to the new one instead of
+ * starting again from zero. With reduced motion it shows the number straight away.
+ */
+export function NumberTicker({ value, duration = 0.55, delay = 0, decimalPlaces = 0, format, className, ...props }: NumberTickerProps) {
   const ref = useRef<HTMLSpanElement>(null)
-  const motionValue = useMotionValue(direction === "down" ? value : startValue)
-  const springValue = useSpring(motionValue, {
-    damping: 60,
-    stiffness: 100,
+  // The number currently on screen; null until the first count has started.
+  const shown = useRef<number | null>(null)
+  const inView = useInView(ref, { once: true })
+  const reduceMotion = useReducedMotion()
+  // Callers usually pass an inline formatter; only whether there is one should restart the count.
+  const hasFormat = !!format
+
+  const fmt = (n: number) =>
+    format
+      ? format(n)
+      : n.toLocaleString("en-US", { minimumFractionDigits: decimalPlaces, maximumFractionDigits: decimalPlaces })
+  const fmtRef = useRef(fmt)
+  useEffect(() => {
+    fmtRef.current = fmt
   })
-  const isInView = useInView(ref, { once: true, margin: "0px" })
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-
-    if (isInView) {
-      timer = setTimeout(() => {
-        motionValue.set(direction === "down" ? startValue : value)
-      }, delay * 1000)
+    const el = ref.current
+    if (!el || !inView) return
+    const first = shown.current === null
+    const from = shown.current ?? 0
+    const show = (n: number) => {
+      shown.current = n
+      el.textContent = fmtRef.current(n)
     }
-
-    return () => {
-      if (timer !== null) {
-        clearTimeout(timer)
-      }
+    if (reduceMotion || from === value) {
+      show(value)
+      return
     }
-  }, [motionValue, isInView, delay, value, direction, startValue])
-
-  useEffect(
-    () =>
-      springValue.on("change", (latest) => {
-        if (ref.current) {
-          ref.current.textContent = Intl.NumberFormat("en-US", {
-            minimumFractionDigits: decimalPlaces,
-            maximumFractionDigits: decimalPlaces,
-          }).format(Number(latest.toFixed(decimalPlaces)))
-        }
-      }),
-    [springValue, decimalPlaces]
-  )
+    const controls = animate(from, value, {
+      duration: first ? duration : duration * 0.7,
+      delay: first ? delay : 0,
+      ease: EASE_OUT,
+      // Whole numbers step through whole numbers only.
+      onUpdate: (n) => show(hasFormat || decimalPlaces ? n : Math.round(n)),
+      onComplete: () => show(value),
+    })
+    return () => controls.stop()
+  }, [value, inView, reduceMotion, duration, delay, decimalPlaces, hasFormat])
 
   return (
-    <span
-      ref={ref}
-      className={cn(
-        "inline-block tracking-wider text-black tabular-nums dark:text-white",
-        className
-      )}
-      {...props}
-    >
-      {startValue}
+    <span ref={ref} className={cn("inline-block tabular-nums", className)} {...props}>
+      {fmt(0)}
     </span>
   )
 }

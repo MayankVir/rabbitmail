@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ListSkeleton } from "@/components/loading";
 import { EmptyState, PageHeader, SegmentedTabs } from "@/components/common";
 import { Collapse } from "@/components/motion";
 import { InboxDot, ThreadRows } from "@/components/thread-list";
@@ -192,11 +193,7 @@ function MergedMail() {
           <SegmentedTabs id="mail-filter" label="Filter threads" options={FILTERS.map((x) => ({ id: x.id, label: x.label }))} value={filter} onChange={setFilter} />
           <div className="min-h-0 flex-1 overflow-y-auto">
             {isLoading || loadingInboxes ? (
-              <div className="space-y-2">
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <Skeleton key={i} className="h-16 w-full" />
-                ))}
-              </div>
+              <ListSkeleton rows={7} icon={false} />
             ) : !threads.length ? (
               <p className="flex flex-col items-center gap-2 px-2 py-12 text-center text-sm text-muted-foreground">
                 <MailOpenIcon className="animate-float size-5" />

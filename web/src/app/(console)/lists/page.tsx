@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/loading";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -92,7 +92,7 @@ export default function ListsPage() {
         <TabsContent value="lists" className="mt-4 space-y-4">
           <AddEntry onAdded={() => refreshLists()} />
           {!lists ? (
-            <Skeleton className="h-32 w-full" />
+            <TableSkeleton columns={["Entry", "Rule", "Applies to", "Added", ""]} rows={3} />
           ) : !lists.entries.length ? (
             <EmptyState icon={<ShieldBanIcon />} title="No rules" description="An allow rule limits sending or receiving to the listed addresses and domains. A block rule always wins." />
           ) : (
@@ -143,7 +143,7 @@ export default function ListsPage() {
         </TabsContent>
         <TabsContent value="suppressions" className="mt-4">
           {!sup ? (
-            <Skeleton className="h-32 w-full" />
+            <TableSkeleton columns={["Address", "Reason", "Detail", "Since", ""]} rows={3} />
           ) : !sup.suppressions.length ? (
             <EmptyState icon={<ShieldBanIcon />} title="Nothing suppressed" description="Addresses appear here after a permanent bounce or a spam complaint. Sends to them are rejected." />
           ) : (

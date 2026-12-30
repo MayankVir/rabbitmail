@@ -16,10 +16,28 @@ import type { Bucket, Organization, Series, Summary, Thread } from "@/lib/types"
 import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
 import { percent, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ChartSkeleton, ListSkeleton, Refreshing, refreshing } from "@/components/loading";
 
 const TYPES = ["message.sent", "message.delivered", "message.received", "message.bounced"];
 
-function Stat({ label, value, hint, tone, format = "number" }: { label: string; value: number | null | undefined; hint?: string; tone?: "good" | "bad"; format?: "number" | "percent" }) {
+const asPercent = (n: number) => percent(n, 1);
+
+function Stat({
+  label,
+  value,
+  hint,
+  tone,
+  format = "number",
+  updating = false,
+}: {
+  label: string;
+  value: number | null | undefined;
+  hint?: string;
+  tone?: "good" | "bad";
+  format?: "number" | "percent";
+  /** A newer value is loading; the old one stays, dimmed, and counts to the new one when it lands. */
+  updating?: boolean;
+}) {
   return (
     <motion.div variants={staggerItem}>
     <Card className="hover-lift h-full gap-2 py-4 hover:ring-foreground/20">
@@ -28,10 +46,17 @@ function Stat({ label, value, hint, tone, format = "number" }: { label: string; 
       </CardHeader>
       <CardContent className="px-4">
         {value === undefined ? (
-          <Skeleton className="h-8 w-20" />
+          <Skeleton className="h-9 w-20" />
         ) : (
-          <p className={cn("font-heading text-3xl font-bold tracking-[-0.03em]", tone === "bad" && "text-destructive", tone === "good" && "text-brand")}>
-            {value === null ? "—" : format === "percent" ? percent(value, 1) : <NumberTicker value={value} className="text-inherit" />}
+          <p
+            className={cn(
+              "font-heading text-3xl font-bold tracking-[-0.03em] transition-opacity duration-200",
+              tone === "bad" && "text-destructive",
+              tone === "good" && "text-brand",
+              updating && "opacity-50 delay-150",
+            )}
+          >
+            {value === null ? "—" : <NumberTicker value={value} format={format === "percent" ? asPercent : undefined} />}
           </p>
         )}
         {hint ? <p className="mt-1 text-xs text-muted-foreground">{hint}</p> : null}
@@ -48,8 +73,12 @@ export default function OverviewPage() {
   const [range, r, setRange] = useDateRange();
   // Ranges that run up to now refresh; a finished range (Yesterday, a custom past range) does not change.
   const live = (ms: number) => (r?.live ? { refreshInterval: ms } : undefined);
-  const { data: events } = useApiData<Series<Bucket>>(r && `${metrics}/events?event_types=${TYPES.join(",")}&period=${r.period}&${r.query}`, live(30_000));
-  const { data: summary } = useApiData<Summary>(r && `${metrics}/summary?${r.query}`, live(30_000));
+  // A new range keeps the last numbers and chart on screen until its own data arrives.
+  const eventsQ = useApiData<Series<Bucket>>(r && `${metrics}/events?event_types=${TYPES.join(",")}&period=${r.period}&${r.query}`, { keepPreviousData: true, ...live(30_000) });
+  const summaryQ = useApiData<Summary>(r && `${metrics}/summary?${r.query}`, { keepPreviousData: true, ...live(30_000) });
+  const events = eventsQ.data;
+  const summary = summaryQ.data;
+  const updating = refreshing(summaryQ);
   // The daily limit always compares against the last 24 hours, whatever range is picked.
   const { data: day } = useApiData<Summary>(`${metrics}/summary`, { refreshInterval: 30_000 });
   const { data: threads } = useApiData<{ threads: Thread[] }>(`/v0/threads?limit=8&replied=true${podParam(podId)}`, { refreshInterval: 30_000 });
@@ -82,11 +111,11 @@ export default function OverviewPage() {
 
       <motion.div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" variants={staggerParent} initial="hidden" animate="show">
         <Stat label="Inboxes" value={org?.inbox_count} hint={org?.limits.inboxes ? `of ${org.limits.inboxes} on ${org.plan}` : "unlimited"} />
-        <Stat label={`Sent · ${when}`} value={sent} hint={daily ? `daily limit ${daily.toLocaleString()}` : "no daily limit"} />
-        <Stat label={`Delivered · ${when}`} value={delivered} />
-        <Stat label={`Received · ${when}`} value={received} />
-        <Stat label={`Bounce rate · ${when}`} value={bounce} format="percent" tone={bounce && bounce > 0.02 ? "bad" : "good"} hint="hard bounces / sent" />
-        <Stat label={`Complaint rate · ${when}`} value={complaint} format="percent" tone={complaint && complaint > 0.0008 ? "bad" : "good"} hint="complaints / sent" />
+        <Stat label={`Sent · ${when}`} value={sent} updating={updating} hint={daily ? `daily limit ${daily.toLocaleString()}` : "no daily limit"} />
+        <Stat label={`Delivered · ${when}`} value={delivered} updating={updating} />
+        <Stat label={`Received · ${when}`} value={received} updating={updating} />
+        <Stat label={`Bounce rate · ${when}`} value={bounce} updating={updating} format="percent" tone={bounce && bounce > 0.02 ? "bad" : "good"} hint="hard bounces / sent" />
+        <Stat label={`Complaint rate · ${when}`} value={complaint} updating={updating} format="percent" tone={complaint && complaint > 0.0008 ? "bad" : "good"} hint="complaints / sent" />
       </motion.div>
 
       {daily && sent24h !== undefined ? (
@@ -111,6 +140,7 @@ export default function OverviewPage() {
           </CardHeader>
           <CardContent>
             {events ? (
+              <Refreshing active={refreshing(eventsQ)}>
               <EventsChart
                 spanHours={r?.spanHours ?? 24}
                 data={zipSeries(events, TYPES)}
@@ -121,8 +151,9 @@ export default function OverviewPage() {
                   message_bounced: { label: "Bounced", color: "var(--chart-4)" },
                 }}
               />
+              </Refreshing>
             ) : (
-              <Skeleton className="h-64 w-full" />
+              <ChartSkeleton />
             )}
           </CardContent>
         </Card>
@@ -134,11 +165,7 @@ export default function OverviewPage() {
           </CardHeader>
           <CardContent className="px-2">
             {!threads ? (
-              <div className="space-y-2 px-2">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <Skeleton key={i} className="h-12 w-full" />
-                ))}
-              </div>
+              <ListSkeleton rows={5} />
             ) : threads.threads.length === 0 ? (
               <EmptyState icon={<MailIcon />} title="No replies yet" description="Replies to your emails show up here as they arrive." action={<Button asChild size="sm" variant="outline"><Link href="/mail">Open mail</Link></Button>} />
             ) : (

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/loading";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -152,7 +152,7 @@ export default function ApiKeysPage() {
         </DialogContent>
       </Dialog>
       {!data ? (
-        <Skeleton className="h-32 w-full" />
+        <TableSkeleton columns={["Name", "Key", "Alerts", "Access", "Last used", "Created", ""]} rows={3} />
       ) : !data.api_keys.length ? (
         <EmptyState icon={<KeyRoundIcon />} title="No keys" description="Create a key to call the API." />
       ) : (
