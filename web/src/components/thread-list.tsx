@@ -55,7 +55,7 @@ function ThreadRow({ t, active, showInbox, group, onSelect }: { t: Thread; activ
             <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand" />
           </motion.span>
         ) : null}
-        <span className="relative grid gap-0.5">
+        <span className="relative grid min-w-0 grid-cols-1 gap-0.5">
           {/* Who and when */}
           <span className="flex items-center gap-2">
             <span className={cn("size-1.5 shrink-0 rounded-full", unread ? "bg-brand" : "bg-transparent")} aria-label={unread ? "Unread" : undefined} />

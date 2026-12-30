@@ -63,7 +63,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
           <p className="flex h-8 items-center text-xs text-muted-foreground">Results for “{search}”</p>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         {search ? (
           !results ? (
             <ListSkeleton rows={3} icon={false} className="p-3" />
