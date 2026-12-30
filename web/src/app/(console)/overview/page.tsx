@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { EmptyState, PageHeader } from "@/components/common";
 import { motion, staggerItem, staggerParent } from "@/components/motion";
-import { StateChip, ThreadCounters } from "@/components/thread-list";
+import { InboxDot, StateChip } from "@/components/thread-list";
 import { threadState } from "@/lib/conversation";
 import { EventsChart, zipSeries } from "@/components/charts";
 import { podParam, useApiData, usePodFilter } from "@/components/session";
@@ -184,9 +184,9 @@ export default function OverviewPage() {
                         </div>
                         <p className="truncate text-xs text-muted-foreground">{t.preview}</p>
                         <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          {threadState(t) ? <StateChip state={threadState(t)!} /> : null}
-                          <span className="min-w-0 flex-1 truncate font-mono">{t.inbox_id}</span>
-                          <ThreadCounters t={t} />
+                          {t.labels.includes("unread") && threadState(t) ? <StateChip state={threadState(t)!} /> : null}
+                          <InboxDot address={t.inbox_id} />
+                          <span className="min-w-0 flex-1 truncate">{t.inbox_id}</span>
                         </p>
                       </div>
                       <ArrowRightIcon className="mt-0.5 size-3.5 shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100" />

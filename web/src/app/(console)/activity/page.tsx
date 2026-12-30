@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ActivityIcon } from "lucide-react";
 import { Refreshing, TableSkeleton, refreshing } from "@/components/loading";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { FilterBar, FilterSelect } from "@/components/filters";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/common";
 import { useApiData } from "@/components/session";
@@ -28,25 +28,20 @@ export default function ActivityPage() {
       <PageHeader
         title="Events"
         description={`Everything this organization did${r ? ` ${/^(the |[A-Z])/.test(r.phrase) ? `in ${r.phrase}` : r.phrase}` : ""}: sends, bounces, replies, domain checks, and reputation alerts.`}
-        actions={
-          <>
-            <DateRangePicker range={range} resolved={r} onChange={setRange} />
-            <Select value={type} onValueChange={setType}>
-              <SelectTrigger className="w-64" aria-label="Event type">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>All events</SelectItem>
-                {WEBHOOK_EVENT_TYPES.map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </>
-        }
+        actions={<DateRangePicker range={range} resolved={r} onChange={setRange} />}
       />
+      <FilterBar
+        end={data ? <span aria-live="polite">{data.events.length >= LIMIT ? `Newest ${LIMIT}` : data.events.length.toLocaleString()} event{data.events.length === 1 ? "" : "s"}</span> : null}
+      >
+        <FilterSelect
+          label="Event"
+          value={type}
+          defaultValue={ALL}
+          mono
+          options={[{ value: ALL, label: "All" }, ...WEBHOOK_EVENT_TYPES.map((t) => ({ value: t, label: t }))]}
+          onChange={setType}
+        />
+      </FilterBar>
       {!data ? (
         <TableSkeleton columns={["When", "Event", "What"]} rows={8} />
       ) : data.events.length === 0 ? (

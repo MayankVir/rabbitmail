@@ -11,6 +11,7 @@ import { TableSkeleton } from "@/components/loading";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfirmDelete, CopyButton, EmptyState, PageHeader, Pager, StatusBadge, toastError, SegmentedTabs } from "@/components/common";
+import { FilterBar } from "@/components/filters";
 import { podParam, useApi, useApiData, usePodFilter } from "@/components/session";
 import type { Domain, Organization } from "@/lib/types";
 import { enc } from "@/lib/api";
@@ -306,7 +307,9 @@ export default function DomainsPage() {
         <EmptyState icon={<GlobeIcon />} title="No custom domains" description="Inboxes use the shared domain until you add your own." action={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       ) : (
         <div className="space-y-3">
-          <SegmentedTabs id="domain-status" label="Filter by status" options={STATUS_TABS} value={status} onChange={(v) => (setStatus(v), reset())} />
+          <FilterBar>
+            <SegmentedTabs id="domain-status" label="Filter by status" options={STATUS_TABS} value={status} onChange={(v) => (setStatus(v), reset())} />
+          </FilterBar>
           <div className="overflow-x-auto rounded-lg border border-border">
             <Table>
               <TableHeader>

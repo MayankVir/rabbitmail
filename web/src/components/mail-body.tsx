@@ -55,9 +55,11 @@ export function useInlineLinks(inbox: string, messageId: string, ids: string[]) 
 /**
  * Sanitized HTML mail in a sandboxed iframe, sized to its content. The sandbox has no allow-scripts,
  * so nothing in the message can run; allow-same-origin only lets this page measure the content height,
- * and popups may escape the sandbox so links open as ordinary tabs.
+ * and popups may escape the sandbox so links open as ordinary tabs. The document paints the card's
+ * own colour, so the mail sits on the card with no box around it; `framed` outlines it when it is a
+ * light page inside the dark theme (the sender's original colours).
  */
-export function MailFrame({ doc }: { doc: string }) {
+export function MailFrame({ doc, framed = false }: { doc: string; framed?: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const observer = useRef<ResizeObserver | null>(null);
   const [height, setHeight] = useState(120);
@@ -92,7 +94,7 @@ export function MailFrame({ doc }: { doc: string }) {
       srcDoc={doc}
       onLoad={onLoad}
       style={{ height }}
-      className="block w-full rounded-md border border-border bg-white"
+      className={framed ? "block w-full rounded-lg bg-white ring-1 ring-border" : "block w-full bg-transparent"}
     />
   );
 }

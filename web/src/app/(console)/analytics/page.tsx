@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { FilterSelect } from "@/components/filters";
+import { InboxDot } from "@/components/thread-list";
 import { PageHeader } from "@/components/common";
 import { EventsChart, RatesChart, zipSeries } from "@/components/charts";
 import { useApiData } from "@/components/session";
@@ -50,20 +51,16 @@ export default function AnalyticsPage() {
         title="Telemetry"
         description="Email volume, bounce and complaint rates, and storage. A domain is suspended when its bounce rate reaches 5%."
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Select value={scope} onValueChange={setScope}>
-              <SelectTrigger className="w-60" aria-label="Scope">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>All inboxes</SelectItem>
-                {inboxes?.inboxes.map((i) => (
-                  <SelectItem key={i.inbox_id} value={i.inbox_id}>
-                    {i.inbox_id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect
+              label="Inbox"
+              value={scope}
+              defaultValue={ALL}
+              align="end"
+              mono
+              options={[{ value: ALL, label: "All" }, ...(inboxes?.inboxes ?? []).map((i) => ({ value: i.inbox_id, label: i.inbox_id, icon: <InboxDot address={i.inbox_id} /> }))]}
+              onChange={setScope}
+            />
             <DateRangePicker range={range} resolved={r} onChange={setRange} />
           </div>
         }

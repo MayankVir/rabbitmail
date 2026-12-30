@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRightIcon, Building2Icon, CrownIcon, Loader2Icon, PauseCircleIcon, PlayCircleIcon, PlusIcon, SearchIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
+import { ArrowRightIcon, Building2Icon, CrownIcon, Loader2Icon, PauseCircleIcon, PlayCircleIcon, PlusIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import type { AdminOrganization, AdminUser, PlanLimits } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
+import { SearchField } from "@/components/filters";
 
 const NONE = "__none__";
 
@@ -296,10 +297,7 @@ export default function AdminPage() {
           <CardTitle className="text-base">Organizations</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             <DateRangePicker range={range} resolved={r} onChange={setRange} />
-            <div className="relative w-full max-w-64">
-              <SearchIcon className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, owner or id" className="h-9 pl-8" />
-            </div>
+            <SearchField value={q} onChange={setQ} placeholder="Name, owner or id" label="Find organizations" />
           </div>
         </CardHeader>
         <CardContent>

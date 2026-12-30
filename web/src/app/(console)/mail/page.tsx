@@ -4,34 +4,35 @@ import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWRInfinite from "swr/infinite";
-import { ChevronDownIcon, InboxIcon, Loader2Icon, MailOpenIcon, MousePointerClickIcon } from "lucide-react";
+import { ChevronDownIcon, InboxIcon, Loader2Icon, MailOpenIcon, MousePointerClickIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListSkeleton } from "@/components/loading";
-import { EmptyState, PageHeader, SegmentedTabs } from "@/components/common";
-import { Collapse } from "@/components/motion";
-import { InboxDot, ThreadRows } from "@/components/thread-list";
+import { EmptyState, PageHeader } from "@/components/common";
+import { FilterSelect, SearchField, filterTrigger } from "@/components/filters";
+import { InboxDot, ThreadFilter, ThreadRows } from "@/components/thread-list";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ComposeDialog, ThreadView } from "@/components/mail";
-import { podParam, useAllInboxes, useApiData, usePodFilter, useSession } from "@/components/session";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { podParam, useAllInboxes, usePodFilter, useSession } from "@/components/session";
 import { enc, request, sessionScope } from "@/lib/api";
-import type { Organization, Thread } from "@/lib/types";
+import type { Thread } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // "Inbox" is threads with at least one received message, so bulk outbound with no answer stays out of the way.
+// The first three are tabs; the rest sit in "More" (fewer choices on screen, none out of reach).
 const FILTERS = [
-  { id: "inbox", label: "Inbox", query: "&labels=received" },
+  { id: "inbox", label: "Inbox", query: "&labels=received", hint: "Threads with mail from someone else" },
   { id: "unread", label: "Unread", query: "&labels=unread" },
   { id: "replied", label: "Replies", query: "&replied=true" },
-  { id: "followups", label: "Follow-ups", query: "&followups=true" },
-  { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false" },
-  { id: "sent", label: "Sent", query: "&labels=sent" },
-  { id: "all", label: "All", query: "" },
+  { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false", hint: "You wrote, nobody answered yet" },
+  { id: "followups", label: "Follow-ups", query: "&followups=true", hint: "Threads where you followed up" },
+  { id: "sent", label: "Sent", query: "&labels=sent", hint: "Everything you sent" },
+  { id: "all", label: "All mail", query: "" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
 ] as const;
+const PRIMARY = 3;
 type FilterId = (typeof FILTERS)[number]["id"];
 
 const ALL_DOMAINS = "__all__";
@@ -41,6 +42,7 @@ interface Page {
   next_page_token: string | null;
 }
 
+/** Which inboxes to read: all of them, one, or several merged. A popover, so the list never pushes the mail down. */
 function InboxPicker({
   inboxes,
   picked,
@@ -50,55 +52,63 @@ function InboxPicker({
   picked: string[];
   onChange: (next: string[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const shown = inboxes.filter((i) => !q || i.inbox_id.includes(q.toLowerCase()));
   const set = new Set(picked);
-  const label = picked.length === 0 ? `All inboxes (${inboxes.length})` : picked.length === 1 ? picked[0] : `${picked.length} inboxes merged`;
+  const value = picked.length === 0 ? `All (${inboxes.length})` : picked.length === 1 ? picked[0] : `${picked.length} merged`;
 
   return (
-    <div className="rounded-lg border border-border">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent"
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <InboxIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate font-medium">{label}</span>
-        </span>
-        <ChevronDownIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")} />
-      </button>
-      <Collapse open={open}>
-        <div className="space-y-2 border-t border-border p-2">
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter inboxes" aria-label="Filter inboxes" className="h-8" />
-          <div className="flex gap-1">
-            <Button size="xs" variant="ghost" onClick={() => onChange([...new Set([...picked, ...shown.map((i) => i.inbox_id)])])}>
-              Select shown
-            </Button>
-            <Button size="xs" variant="ghost" onClick={() => onChange([])} disabled={!picked.length}>
-              Show all
-            </Button>
+    <div className="relative min-w-0 flex-1">
+      <Popover onOpenChange={(o) => !o && setQ("")}>
+        <PopoverTrigger className={filterTrigger(picked.length > 0, cn("w-full", picked.length > 0 && "pr-8"))} aria-label={`Inboxes: ${value}`}>
+          {picked.length === 1 ? <InboxDot address={picked[0]} /> : <InboxIcon className="text-muted-foreground" />}
+          <span className="text-muted-foreground">Inboxes</span>
+          <span className={cn("min-w-0 flex-1 truncate text-left font-medium", picked.length === 1 && "font-mono text-[12.5px]")}>{value}</span>
+          {picked.length ? null : <ChevronDownIcon className="text-muted-foreground" />}
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-80 p-0">
+          <div className="space-y-2 border-b border-border p-2">
+            <SearchField value={q} onChange={setQ} placeholder="Find an inbox" className="sm:w-full" />
+            <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+              <span>{picked.length ? `${picked.length} selected` : "Showing all inboxes"}</span>
+              <span className="flex gap-1">
+                <Button size="xs" variant="ghost" onClick={() => onChange([...new Set([...picked, ...shown.map((i) => i.inbox_id)])])} disabled={!shown.length}>
+                  Select {q ? "matches" : "all"}
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => onChange([])} disabled={!picked.length}>
+                  Clear
+                </Button>
+              </span>
+            </div>
           </div>
-          <ul className="max-h-64 space-y-0.5 overflow-y-auto">
+          <ul className="max-h-72 overflow-y-auto p-1">
             {shown.map((i) => (
               <li key={i.inbox_id}>
-                <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 hover:bg-accent">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 hover:bg-accent">
                   <Checkbox
                     checked={set.has(i.inbox_id)}
                     onCheckedChange={(v) => onChange(v === true ? [...picked, i.inbox_id] : picked.filter((p) => p !== i.inbox_id))}
                   />
                   <InboxDot address={i.inbox_id} />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{i.inbox_id}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{i.inbox_id}</span>
                   <span className="shrink-0 text-[11px] text-muted-foreground">{i.last ? timeAgo(new Date(i.last).toISOString()) : "no mail"}</span>
                 </label>
               </li>
             ))}
-            {!shown.length ? <li className="px-2 py-3 text-center text-xs text-muted-foreground">No inboxes match.</li> : null}
+            {!shown.length ? <li className="px-2 py-6 text-center text-xs text-muted-foreground">No inboxes match.</li> : null}
           </ul>
-        </div>
-      </Collapse>
+        </PopoverContent>
+      </Popover>
+      {picked.length ? (
+        <button
+          type="button"
+          onClick={() => onChange([])}
+          aria-label="Show all inboxes"
+          className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-brand/15 hover:text-foreground"
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -111,7 +121,6 @@ function MergedMail() {
   const [podId] = usePodFilter();
   const all = useMemo(() => (everyInbox && podId ? everyInbox.filter((i) => i.pod_id === podId) : everyInbox), [everyInbox, podId]);
   const [filter, setFilter] = useState<FilterId>("inbox");
-  const { data: org } = useApiData<Organization>("/v0/organizations");
 
   const known = useMemo(() => new Set((all ?? []).map((i) => i.inbox_id)), [all]);
   const picked = useMemo(() => (search.get("inboxes") ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).filter((x) => !all || known.has(x)), [search, all, known]);
@@ -152,73 +161,80 @@ function MergedMail() {
   if (all && !all.length)
     return <EmptyState icon={<MailOpenIcon />} title="No inboxes yet" description="Create an inbox first, then its mail shows up here." action={<Button asChild size="sm"><Link href="/inboxes">Go to inboxes</Link></Button>} />;
 
+  const empty = filter === "followups" ? "No threads with follow-ups." : filter === "replied" ? "No replies yet." : filter === "unread" ? "You're all caught up." : "No threads here.";
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Mail"
-        description={
-          org
-            ? `${org.name}${org.contact_email ? ` · main email ${org.contact_email}` : ""} · ${all?.length ?? "…"} inboxes on ${domains.length} domain${domains.length === 1 ? "" : "s"}`
-            : "Threads from every inbox, newest first."
-        }
+        description={all ? `Conversations from ${all.length} inbox${all.length === 1 ? "" : "es"}${domains.length > 1 ? ` on ${domains.length} domains` : ""}, newest first.` : "Conversations from every inbox, newest first."}
         actions={
-          <>
-            {single ? (
+          single ? (
+            <>
               <Button asChild size="sm" variant="outline">
-                <Link href={`/inboxes/${enc(single)}`}>Open inbox page</Link>
+                <Link href={`/inboxes/${enc(single)}`}>Inbox details</Link>
               </Button>
-            ) : null}
-            {single ? <ComposeDialog inbox={single} onDone={() => mutate()} /> : null}
-          </>
+              <ComposeDialog inbox={single} onDone={() => mutate()} />
+            </>
+          ) : null
         }
       />
-      <div className="grid gap-6 lg:h-[calc(100vh-14rem)] lg:grid-cols-[360px_1fr]">
-        <div className={cn("flex min-h-0 min-w-0 flex-col gap-2 lg:flex", selectedThread ? "hidden" : "flex")}>
-          {domains.length > 1 ? (
-            <Select value={domain || ALL_DOMAINS} onValueChange={(v) => go({ domain: v === ALL_DOMAINS ? "" : v, inboxes: [], thread: null })}>
-              <SelectTrigger className="w-full" aria-label="Domain">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="max-h-80">
-                <SelectItem value={ALL_DOMAINS}>All domains ({domains.length})</SelectItem>
-                {domains.map((d) => (
-                  <SelectItem key={d} value={d} className="font-mono text-xs">
-                    {d}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-          {loadingInboxes ? <Skeleton className="h-10 w-full" /> : <InboxPicker inboxes={pickerRows} picked={picked} onChange={(ids) => go({ inboxes: ids, thread: null })} />}
-          <SegmentedTabs id="mail-filter" label="Filter threads" options={FILTERS.map((x) => ({ id: x.id, label: x.label }))} value={filter} onChange={setFilter} />
+      {/* Two panes like any mail client: the list on the left, the open conversation on the right. */}
+      <div className="grid gap-5 lg:h-[calc(100dvh-10rem)] lg:min-h-[32rem] lg:grid-cols-[minmax(320px,380px)_1fr]">
+        <section aria-label="Threads" className={cn("min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card lg:flex", selectedThread ? "hidden" : "flex")}>
+          <div className="space-y-2 border-b border-border p-3">
+            <div className="flex items-center gap-2">
+              {loadingInboxes ? <Skeleton className="h-8 flex-1" /> : <InboxPicker inboxes={pickerRows} picked={picked} onChange={(ids) => go({ inboxes: ids, thread: null })} />}
+              {domains.length > 1 ? (
+                <FilterSelect
+                  label="Domain"
+                  value={domain || ALL_DOMAINS}
+                  defaultValue={ALL_DOMAINS}
+                  align="end"
+                  mono
+                  className="max-w-[45%]"
+                  options={[{ value: ALL_DOMAINS, label: "All" }, ...domains.map((d) => ({ value: d, label: d }))]}
+                  onChange={(v) => go({ domain: v === ALL_DOMAINS ? "" : v, inboxes: [], thread: null })}
+                />
+              ) : null}
+            </div>
+            <ThreadFilter
+              id="mail-filter"
+              primary={FILTERS.slice(0, PRIMARY).map((x) => ({ id: x.id, label: x.label }))}
+              more={FILTERS.slice(PRIMARY).map((x) => ({ id: x.id, label: x.label, hint: "hint" in x ? x.hint : undefined }))}
+              value={filter}
+              onChange={setFilter}
+            />
+          </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {isLoading || loadingInboxes ? (
-              <ListSkeleton rows={7} icon={false} />
+              <ListSkeleton rows={7} icon={false} className="p-3" />
             ) : !threads.length ? (
-              <p className="flex flex-col items-center gap-2 px-2 py-12 text-center text-sm text-muted-foreground">
+              <p className="flex flex-col items-center gap-2 px-4 py-16 text-center text-sm text-muted-foreground">
                 <MailOpenIcon className="animate-float size-5" />
-                {filter === "followups" ? "No threads with follow-ups." : filter === "replied" ? "No replies yet." : "No threads here."}
+                {empty}
               </p>
             ) : (
               <ThreadRows
                 threads={threads}
                 selected={selectedThread}
                 onSelect={(t) => go({ thread: { id: t.thread_id, inbox: t.inbox_id } })}
+                showInbox={picked.length !== 1 && pickerRows.length > 1}
                 listKey={`${filter}|${base}`}
                 group="mail"
               />
             )}
             {more ? (
-              <div className="py-3 text-center">
-                <Button size="sm" variant="outline" disabled={isValidating} onClick={() => setSize(size + 1)}>
+              <div className="border-t border-border/70 py-3 text-center">
+                <Button size="sm" variant="ghost" disabled={isValidating} onClick={() => setSize(size + 1)}>
                   {isValidating ? <Loader2Icon className="animate-spin" /> : null}
-                  Load more
+                  Load older threads
                 </Button>
               </div>
             ) : null}
           </div>
-        </div>
-        <div className={cn("min-h-0 min-w-0 overflow-y-auto lg:block", selectedThread ? "block" : "hidden")}>
+        </section>
+        <section aria-label="Conversation" className={cn("min-h-0 min-w-0 overflow-y-auto lg:block", selectedThread ? "block" : "hidden")}>
           {selectedThread && selectedInbox ? (
             <ThreadView
               key={selectedThread}
@@ -228,12 +244,12 @@ function MergedMail() {
               onDeleted={() => (go({ thread: null }), mutate())}
             />
           ) : (
-            <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border p-10 text-sm text-muted-foreground">
+            <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-10 text-sm text-muted-foreground">
               <MousePointerClickIcon className="animate-float size-5" />
-              Select a thread to see the conversation.
+              Pick a conversation to read it here.
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

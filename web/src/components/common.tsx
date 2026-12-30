@@ -245,8 +245,9 @@ export function Pager({
 }
 
 /**
- * Pill tabs whose highlight slides to the selected option. `id` must be unique on the page
- * (it names the shared layout animation).
+ * A segmented control: options sit in one track and the selected one is raised, with the highlight
+ * sliding between them. It never wraps; on a narrow screen it scrolls sideways. Keep it to a few
+ * options (put the rest in a menu). `id` must be unique on the page (it names the layout animation).
  */
 export function SegmentedTabs<T extends string>({
   id,
@@ -264,7 +265,11 @@ export function SegmentedTabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className={cn("flex flex-wrap gap-0.5", className)}>
+    <div
+      role="tablist"
+      aria-label={label}
+      className={cn("inline-flex h-8 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5 [scrollbar-width:none] dark:bg-background/70 dark:ring-1 dark:ring-border", className)}
+    >
       {options.map((o) => {
         const active = o.id === value;
         return (
@@ -275,11 +280,17 @@ export function SegmentedTabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(o.id)}
             className={cn(
-              "relative rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground",
+              "relative h-7 shrink-0 rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
               active && "text-foreground",
             )}
           >
-            {active ? <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-md bg-accent ring-1 ring-border" transition={{ type: "spring", stiffness: 500, damping: 38 }} /> : null}
+            {active ? (
+              <motion.span
+                layoutId={`seg-${id}`}
+                className="absolute inset-0 rounded-md bg-card shadow-[0_1px_2px_0_rgb(0_0_0/0.08)] ring-1 ring-border dark:bg-accent"
+                transition={{ type: "spring", stiffness: 500, damping: 38 }}
+              />
+            ) : null}
             <span className="relative flex items-center gap-1.5">
               {o.label}
               {o.count !== undefined ? <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{o.count}</span> : null}

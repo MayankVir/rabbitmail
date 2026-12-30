@@ -3,31 +3,33 @@
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { FileTextIcon, InboxIcon, Loader2Icon, MailOpenIcon, SearchIcon, SendIcon } from "lucide-react";
+import { FileTextIcon, InboxIcon, Loader2Icon, MailOpenIcon, MousePointerClickIcon, SendIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardsSkeleton, ListSkeleton } from "@/components/loading";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConfirmDelete, CopyButton, EmptyState, SegmentedTabs, StatusBadge, toastError } from "@/components/common";
-import { ThreadRows } from "@/components/thread-list";
+import { ConfirmDelete, CopyButton, EmptyState, StatusBadge, toastError } from "@/components/common";
+import { SearchField } from "@/components/filters";
+import { ThreadFilter, ThreadRows } from "@/components/thread-list";
 import { ComposeDialog, ThreadView } from "@/components/mail";
 import { useApi, useApiData } from "@/components/session";
 import type { Draft, Inbox, Message, Thread } from "@/lib/types";
 import { enc } from "@/lib/api";
-import { dateTime } from "@/lib/format";
+import { dateTime, displayName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+// The first three are tabs, the rest are under "More" (the same split as the Mail page).
 const FILTERS = [
   { id: "all", label: "All", query: "" },
   { id: "unread", label: "Unread", query: "&labels=unread" },
   { id: "replied", label: "Replies", query: "&replied=true" },
-  { id: "followups", label: "Follow-ups", query: "&followups=true" },
-  { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false" },
-  { id: "sent", label: "Sent", query: "&labels=sent" },
+  { id: "no-reply", label: "Awaiting reply", query: "&labels=sent&replied=false", hint: "You wrote, nobody answered yet" },
+  { id: "followups", label: "Follow-ups", query: "&followups=true", hint: "Threads where you followed up" },
+  { id: "sent", label: "Sent", query: "&labels=sent", hint: "Everything this inbox sent" },
   { id: "spam", label: "Spam", query: "&labels=spam&include_spam=true" },
 ] as const;
+const PRIMARY = 3;
 type FilterId = (typeof FILTERS)[number]["id"];
 
 function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: string | null; onSelect: (id: string) => void }) {
@@ -39,36 +41,42 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
   const { data: results } = useApiData<{ messages: Message[] }>(search ? `/v0/inboxes/${enc(inbox)}/messages/search?q=${enc(search)}` : null);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <form
-        className="relative"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSearch(q.trim());
-        }}
-      >
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value={q} onChange={(e) => (setQ(e.target.value), !e.target.value && setSearch(""))} placeholder="Search mail" className="pl-8" aria-label="Search mail" />
-      </form>
-      {!search ? (
-        <SegmentedTabs id="inbox-filter" label="Filter threads" className="mt-2" options={FILTERS.map((x) => ({ id: x.id, label: x.label }))} value={filter} onChange={setFilter} />
-      ) : (
-        <p className="mt-2 text-xs text-muted-foreground">Results for “{search}”</p>
-      )}
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto">
+    <section aria-label="Threads" className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+      <div className="space-y-2 border-b border-border p-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSearch(q.trim());
+          }}
+        >
+          <SearchField value={q} onChange={(v) => (setQ(v), !v && setSearch(""))} placeholder="Search this inbox (press Enter)" label="Search mail" className="sm:w-full" />
+        </form>
+        {!search ? (
+          <ThreadFilter
+            id="inbox-filter"
+            primary={FILTERS.slice(0, PRIMARY).map((x) => ({ id: x.id, label: x.label }))}
+            more={FILTERS.slice(PRIMARY).map((x) => ({ id: x.id, label: x.label, hint: "hint" in x ? x.hint : undefined }))}
+            value={filter}
+            onChange={setFilter}
+          />
+        ) : (
+          <p className="flex h-8 items-center text-xs text-muted-foreground">Results for “{search}”</p>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {search ? (
           !results ? (
-            <ListSkeleton rows={3} icon={false} />
+            <ListSkeleton rows={3} icon={false} className="p-3" />
           ) : results.messages.length === 0 ? (
-            <p className="px-2 py-6 text-center text-sm text-muted-foreground">No messages match.</p>
+            <p className="px-4 py-12 text-center text-sm text-muted-foreground">No messages match.</p>
           ) : (
-            <ul className="space-y-1">
+            <ul className="divide-y divide-border/70">
               {results.messages.map((m) => (
                 <li key={m.message_id}>
-                  <button onClick={() => onSelect(m.thread_id)} className="w-full rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-accent">
+                  <button onClick={() => onSelect(m.thread_id)} className="w-full px-3 py-2.5 text-left transition-colors duration-150 hover:bg-accent/50">
                     <p className="truncate text-sm font-medium">{m.subject || "(no subject)"}</p>
                     <p className="truncate text-xs text-muted-foreground">
-                      {m.from} · {m.preview}
+                      {displayName(m.from)} · {m.preview}
                     </p>
                   </button>
                 </li>
@@ -76,14 +84,14 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
             </ul>
           )
         ) : isLoading ? (
-          <ListSkeleton rows={7} icon={false} />
+          <ListSkeleton rows={7} icon={false} className="p-3" />
         ) : !data?.threads.length ? (
-          <p className="px-2 py-10 text-center text-sm text-muted-foreground">No threads here.</p>
+          <p className="px-4 py-16 text-center text-sm text-muted-foreground">{filter === "unread" ? "You're all caught up." : "No threads here."}</p>
         ) : (
           <ThreadRows threads={data.threads} selected={selected} onSelect={(t) => onSelect(t.thread_id)} showInbox={false} listKey={filter} group="inbox" />
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -165,16 +173,16 @@ function Mailbox() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div className="min-w-0">
-          <Link href="/inboxes" className="text-xs text-muted-foreground hover:text-foreground">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+        <div className="min-w-0 space-y-1">
+          <Link href="/inboxes" className="text-xs text-muted-foreground transition-colors hover:text-foreground">
             ← Inboxes
           </Link>
-          <div className="mt-1 flex items-center gap-1">
-            <h1 className="truncate text-xl font-bold tracking-[-0.02em]">{inbox}</h1>
+          <div className="flex items-center gap-1">
+            <h1 className="truncate text-2xl font-bold tracking-[-0.03em]">{inbox}</h1>
             <CopyButton value={inbox} label="Copy address" />
           </div>
-          <p className="text-sm text-muted-foreground">{info?.display_name ?? "No display name"}</p>
+          <p className="text-sm text-muted-foreground">{info ? (info.display_name ?? "No display name") : "\u00a0"}</p>
         </div>
         <ComposeDialog inbox={inbox} onDone={() => setRefresh((n) => n + 1)} />
       </div>
@@ -188,7 +196,7 @@ function Mailbox() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="threads" className="mt-4 min-w-0">
-          <div className="grid gap-6 lg:h-[calc(100vh-15rem)] lg:grid-cols-[320px_1fr]">
+          <div className="grid gap-5 lg:h-[calc(100dvh-14rem)] lg:min-h-[32rem] lg:grid-cols-[minmax(320px,380px)_1fr]">
             <div className={cn("min-h-0 min-w-0 lg:block", selected ? "hidden" : "block")}>
               <ThreadList key={refresh} inbox={inbox} selected={selected} onSelect={select} />
             </div>
@@ -196,7 +204,10 @@ function Mailbox() {
               {selected ? (
                 <ThreadView key={selected} inbox={inbox} threadId={selected} onBack={() => select(null)} onDeleted={() => (select(null), setRefresh((n) => n + 1))} />
               ) : (
-                <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-border p-10 text-sm text-muted-foreground">Select a thread to read it.</div>
+                <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-10 text-sm text-muted-foreground">
+                  <MousePointerClickIcon className="animate-float size-5" />
+                  Pick a conversation to read it here.
+                </div>
               )}
             </div>
           </div>

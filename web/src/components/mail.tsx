@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, ClockIcon, CodeIcon, CornerDownRightIcon, ForwardIcon, InboxIcon, Loader2Icon, MailIcon, MessageSquareReplyIcon, PaperclipIcon, PenSquareIcon, RepeatIcon, ReplyAllIcon, ReplyIcon, SendIcon, TextIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, BoxesIcon, BracesIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, ClockIcon, CodeIcon, CornerDownRightIcon, EllipsisIcon, ForwardIcon, InboxIcon, Loader2Icon, MailIcon, MessageSquareReplyIcon, MoonIcon, PaperclipIcon, PenSquareIcon, RepeatIcon, ReplyAllIcon, ReplyIcon, SendIcon, ShieldAlertIcon, ShieldCheckIcon, SunIcon, TextIcon, Trash2Icon } from "lucide-react";
+import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDelete, StatusBadge, toastError } from "@/components/common";
 import { useApi, useApiData } from "@/components/session";
 import type { Message, Pod, Thread } from "@/lib/types";
@@ -18,7 +21,7 @@ import { dateTime, displayName, initials, parseAddress, shortTime, span } from "
 import { conversationSteps, replyLatency, threadState, type Step, type StepKind } from "@/lib/conversation";
 import { AnimatePresence, EASE, motion } from "@/components/motion";
 import { AttachmentList, MailFrame, attachmentPath, useInlineLinks } from "@/components/mail-body";
-import { buildMailDocument, normalizeCid, referencedCids } from "@/lib/mail-html";
+import { buildMailDocument, mailTheme, normalizeCid, referencedCids } from "@/lib/mail-html";
 import { cn } from "@/lib/utils";
 
 const SYSTEM_LABELS = new Set(["sent", "received"]);
@@ -45,7 +48,7 @@ export function StepChip({ step, className }: { step: Step; className?: string }
 function StepNode({ step, unread }: { step: Step; unread?: boolean }) {
   const Icon = STEP_STYLES[step.kind].icon;
   return (
-    <span className={cn("absolute left-0 top-2.5 z-10 flex size-8 items-center justify-center rounded-full ring-4 ring-background", STEP_STYLES[step.kind].node, unread && "animate-ping-soft")}>
+    <span className={cn("absolute left-0 top-3 z-10 flex size-7 items-center justify-center rounded-full ring-4 ring-background", STEP_STYLES[step.kind].node, unread && "animate-ping-soft")}>
       <Icon className="size-3.5" />
     </span>
   );
@@ -58,9 +61,9 @@ function MessageRow({ m, step, onOpen }: { m: Message; step: Step; onOpen: () =>
     <button
       type="button"
       onClick={onOpen}
-      className="hover-lift flex w-full items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left hover:border-foreground/15"
+      className="flex w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-left transition-colors duration-150 hover:border-foreground/15 hover:bg-accent/40"
     >
-      <span className="w-36 shrink-0 truncate text-sm font-medium">{outbound ? "You" : displayName(m.from)}</span>
+      <span className="w-32 shrink-0 truncate text-sm font-medium">{outbound ? "You" : displayName(m.from)}</span>
       <StepChip step={step} className="hidden shrink-0 sm:inline-flex" />
       <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{m.preview ?? ""}</span>
       {m.has_attachments ? <PaperclipIcon className="size-3.5 shrink-0 text-muted-foreground" /> : null}
@@ -71,9 +74,33 @@ function MessageRow({ m, step, onOpen }: { m: Message; step: Step; onOpen: () =>
   );
 }
 
+/** SPF, DKIM and DMARC as one sign: a check when all pass, a warning (with the details) when not. */
+function SenderCheck({ results }: { results: Record<string, string> }) {
+  const entries = Object.entries(results);
+  if (!entries.length) return null;
+  const ok = entries.every(([, v]) => v === "pass");
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className={cn("inline-flex shrink-0", ok ? "text-success" : "text-warning")} aria-label={ok ? "Sender verified" : "Sender not fully verified"} tabIndex={0}>
+          {ok ? <ShieldCheckIcon className="size-3.5" /> : <ShieldAlertIcon className="size-3.5" />}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        <p className="font-medium">{ok ? "Sender verified" : "Sender not fully verified"}</p>
+        <p className="font-mono text-[11px] opacity-80">{entries.map(([k, v]) => `${k}=${v}`).join("  ")}</p>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox: string; step?: Step; onCollapse?: () => void }) {
   const api = useApi();
+  const { resolvedTheme } = useTheme();
   const [showFull, setShowFull] = useState(false);
+  // In dark mode mail follows the theme; the reader can ask for the sender's original colours.
+  const [original, setOriginal] = useState(false);
+  const dark = resolvedTheme === "dark";
   const hasHtml = !!m.html?.trim();
   // HTML first, like a mail client; plain text when there is none or the reader asks for it.
   const [mode, setMode] = useState<"html" | "text">(hasHtml ? "html" : "text");
@@ -84,6 +111,7 @@ export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox:
     ? !!m.html && !!m.extracted_html?.trim() && m.html.trim() !== m.extracted_html.trim()
     : !!m.text && !!m.extracted_text && m.text.trim() !== m.extracted_text.trim();
   const outbound = m.direction === "outbound";
+  const lightPage = asHtml && dark && original;
 
   // Inline images the HTML points at with cid: URLs, matched to attachments by Content-ID.
   const attachments = useMemo(() => m.attachments ?? [], [m.attachments]);
@@ -99,8 +127,8 @@ export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox:
     if (!asHtml || !html || !cidReady) return null;
     const urls: Record<string, string> = {};
     for (const a of cidAttachments) if (a.content_id && links?.[a.attachment_id]) urls[normalizeCid(a.content_id)] = links[a.attachment_id];
-    return buildMailDocument(html, urls);
-  }, [asHtml, html, cidReady, cidAttachments, links]);
+    return buildMailDocument(html, urls, dark && !original ? mailTheme(true) : { ...mailTheme(false), padding: dark ? 16 : 0 });
+  }, [asHtml, html, cidReady, cidAttachments, links, dark, original]);
 
   async function download(attId: string) {
     try {
@@ -111,78 +139,93 @@ export function MessageCard({ m, inbox, step, onCollapse }: { m: Message; inbox:
     }
   }
 
+  // One status, the most useful: opened beats delivered beats sent.
+  const status = m.opened_at ? "opened" : m.delivery_status ?? (outbound ? m.status : null);
+  const from = parseAddress(m.from);
+  const who = (
+    <div className="min-w-0 text-sm">
+      <p className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-semibold">{outbound && step ? "You" : displayName(m.from)}</span>
+        {!step && from.name ? <span className="hidden truncate text-xs text-muted-foreground sm:inline">{from.address}</span> : null}
+        {step ? <StepChip step={step} /> : null}
+      </p>
+      <p className="truncate text-xs text-muted-foreground">
+        to {m.to.map(displayName).join(", ")}
+        {m.cc.length ? ` · cc ${m.cc.map(displayName).join(", ")}` : ""}
+      </p>
+    </div>
+  );
+
   return (
-    <article
-      className={cn(
-        "rounded-lg border bg-card p-4 shadow-[0_1px_0_0_color-mix(in_oklch,var(--foreground)_4%,transparent)]",
-        step?.kind === "reply" ? "border-success/35" : "border-border",
-      )}
-    >
-      <header className="flex flex-wrap items-start justify-between gap-2">
+    <article className={cn("rounded-xl border bg-card", step?.kind === "reply" ? "border-success/35" : "border-border")}>
+      <header className="flex items-start justify-between gap-3 px-4 pt-3.5">
         <div className="flex min-w-0 items-start gap-3">
           {step ? null : (
             <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold", outbound ? "bg-brand/15 text-brand" : "bg-muted text-muted-foreground")}>
-              {initials(parseAddress(m.from).address)}
+              {initials(from.address)}
             </span>
           )}
-          <div className="min-w-0 text-sm">
-            <p className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium">{outbound && step ? "You" : displayName(m.from)}</span>
-              {step ? <StepChip step={step} /> : null}
-              {!step && parseAddress(m.from).name ? <span className="text-xs text-muted-foreground">&lt;{parseAddress(m.from).address}&gt;</span> : null}
-            </p>
-            <p className="truncate text-xs text-muted-foreground">
-              to {m.to.map(displayName).join(", ")}
-              {m.cc.length ? ` · cc ${m.cc.map(displayName).join(", ")}` : ""}
-            </p>
-          </div>
+          {/* Clicking the sender line folds the message, as in a mail client. */}
+          {onCollapse ? (
+            <button type="button" onClick={onCollapse} className="min-w-0 text-left outline-none focus-visible:underline" aria-label={`Collapse message from ${displayName(m.from)}`}>
+              {who}
+            </button>
+          ) : (
+            who
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {m.delivery_status ? <StatusBadge status={m.delivery_status} /> : outbound ? <StatusBadge status={m.status} /> : null}
-          {m.opened_at ? <StatusBadge status="opened" /> : null}
-          {m.labels.filter((l) => !SYSTEM_LABELS.has(l) && l !== "opened" && l !== "bounced").map((l) => (
-            <StatusBadge key={l} status={l} />
-          ))}
-          <time className="text-xs text-muted-foreground" dateTime={m.timestamp} title={dateTime(m.timestamp)}>
+        <div className="flex shrink-0 items-center gap-2">
+          {!outbound && m.authentication_results ? <SenderCheck results={m.authentication_results} /> : null}
+          {status ? <StatusBadge status={status} className="hidden sm:inline-flex" /> : null}
+          <time className="text-xs whitespace-nowrap text-muted-foreground" dateTime={m.timestamp} title={dateTime(m.timestamp)}>
             {shortTime(m.timestamp)}
           </time>
-          {onCollapse ? (
-            <Button variant="ghost" size="icon-xs" aria-label="Collapse message" onClick={onCollapse} className="text-muted-foreground">
-              <ChevronsDownUpIcon />
-            </Button>
+          {hasHtml || onCollapse ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-xs" aria-label="Message options" className="-mr-1 text-muted-foreground">
+                  <EllipsisIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {hasHtml ? (
+                  <DropdownMenuItem onSelect={() => setMode((v) => (v === "html" ? "text" : "html"))}>
+                    {asHtml ? <TextIcon /> : <CodeIcon />} {asHtml ? "Show plain text" : "Show formatted"}
+                  </DropdownMenuItem>
+                ) : null}
+                {asHtml && dark ? (
+                  <DropdownMenuItem onSelect={() => setOriginal((v) => !v)}>
+                    {original ? <MoonIcon /> : <SunIcon />} {original ? "Match dark mode" : "Original colours"}
+                  </DropdownMenuItem>
+                ) : null}
+                {onCollapse ? (
+                  <DropdownMenuItem onSelect={onCollapse}>
+                    <ChevronsDownUpIcon /> Collapse
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
         </div>
       </header>
-      <div className="mt-3">
+      <div className={cn("px-4 pt-3", !listed.length && !hasQuote && "pb-4")}>
         {asHtml && doc ? (
-          <MailFrame doc={doc} />
+          <MailFrame doc={doc} framed={lightPage} />
         ) : asHtml && !cidReady ? (
           <Skeleton className="h-32 w-full" />
         ) : (
           <pre className="max-w-prose whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{shown || <span className="text-muted-foreground">(no text body)</span>}</pre>
         )}
       </div>
-      <AttachmentList inbox={inbox} messageId={m.message_id} attachments={listed} onDownload={download} />
-      {hasQuote || hasHtml ? (
-        <div className="mt-3 flex gap-2">
+      {listed.length || hasQuote ? (
+        <div className="px-4 pb-3.5">
+          <AttachmentList inbox={inbox} messageId={m.message_id} attachments={listed} onDownload={download} />
           {hasQuote ? (
-            <Button variant="ghost" size="xs" onClick={() => setShowFull((v) => !v)}>
-              {showFull ? "Hide quoted text" : "Show quoted text"}
-            </Button>
-          ) : null}
-          {hasHtml ? (
-            <Button variant="ghost" size="xs" onClick={() => setMode((v) => (v === "html" ? "text" : "html"))}>
-              {asHtml ? <TextIcon /> : <CodeIcon />} {asHtml ? "Plain text" : "Formatted"}
+            <Button variant="ghost" size="xs" className="mt-2 -ml-2 text-muted-foreground" onClick={() => setShowFull((v) => !v)}>
+              <EllipsisIcon /> {showFull ? "Hide quoted text" : "Show quoted text"}
             </Button>
           ) : null}
         </div>
-      ) : null}
-      {!outbound && m.authentication_results && Object.keys(m.authentication_results).length ? (
-        <p className="mt-3 font-mono text-[11px] text-muted-foreground">
-          {Object.entries(m.authentication_results)
-            .map(([k, v]) => `${k}=${v}`)
-            .join("  ")}
-        </p>
       ) : null}
     </article>
   );
@@ -225,7 +268,7 @@ export function ReplyBox({ inbox, message, followUp = false, onSent }: { inbox: 
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder={followUp ? `Follow up with ${message.to.map(displayName).join(", ")}` : `Reply to ${message.direction === "inbound" ? displayName(message.from) : message.to.join(", ")}`}
-        className="min-h-24 resize-y border-0 bg-transparent p-1 shadow-none focus-visible:ring-0"
+        className="min-h-24 resize-y border-0 bg-transparent p-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send("reply");
         }}
@@ -360,67 +403,72 @@ export function ComposeDialog({ inbox, onDone }: { inbox: string; onDone: () => 
   );
 }
 
-/** Pod, campaign and the customer's own metadata for a thread, with the raw JSON on demand. */
-function ThreadMeta({ t }: { t: Thread }) {
+/**
+ * Everything about a thread on one quiet line: how many emails each way, how it stands (the one
+ * coloured item), pod, campaign and labels, with the raw metadata one click away.
+ */
+function ThreadFacts({ t, messages }: { t: Thread; messages: Message[] }) {
   const { data } = useApiData<{ pods: Pod[] }>(t.pod_id ? "/v0/pods?limit=100" : null);
   const [open, setOpen] = useState(false);
+  const state = threadState(t);
+  const latency = replyLatency(t, messages);
   const meta = t.metadata ?? {};
-  const pod = data?.pods.find((p) => p.pod_id === t.pod_id);
   const hasMeta = Object.keys(meta).length > 0;
-  if (!t.pod_id && !t.campaign_id && !hasMeta) return null;
+  const pod = data?.pods.find((p) => p.pod_id === t.pod_id);
+  const sent = t.outbound_count ?? messages.filter((m) => m.direction === "outbound").length;
+  const followups = t.followup_count ?? 0;
+  const replies = t.inbound_count ?? messages.filter((m) => m.direction === "inbound").length;
+  const labels = t.labels.filter((l) => l !== "unread" && !SYSTEM_LABELS.has(l));
+  // Counts only help once there is a back-and-forth; mail nobody answered from here is just "received".
+  const counts =
+    messages.length < 2
+      ? []
+      : [
+          sent ? `${sent} sent` : null,
+          followups ? `${followups} follow-up${followups === 1 ? "" : "s"}` : null,
+          replies ? (sent ? `${replies} repl${replies === 1 ? "y" : "ies"}` : `${replies} received`) : null,
+        ].filter(Boolean);
+
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+        {counts.length ? <span className="tabular-nums">{counts.join(" · ")}</span> : null}
+        {latency ? (
+          <span className="inline-flex items-center gap-1 font-medium text-success">
+            <ClockIcon className="size-3.5" /> {latency}
+          </span>
+        ) : state?.kind === "awaiting" ? (
+          <span className="inline-flex items-center gap-1 font-medium text-warning">
+            <ClockIcon className="size-3.5" /> {state.label}
+          </span>
+        ) : null}
         {t.pod_id ? (
-          <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-muted-foreground">
-            <BoxesIcon className="size-3" />
+          <span className="inline-flex items-center gap-1">
+            <BoxesIcon className="size-3.5" />
             {pod?.name ?? pod?.source_id ?? "Pod"}
           </span>
         ) : null}
-        {t.campaign_id ? <span className="rounded-md border border-border px-1.5 py-0.5 text-muted-foreground">Campaign <span className="font-mono text-foreground">{t.campaign_id}</span></span> : null}
+        {t.campaign_id ? (
+          <span>
+            Campaign <span className="font-mono text-foreground">{t.campaign_id}</span>
+          </span>
+        ) : null}
+        {labels.map((l) => (
+          <StatusBadge key={l} status={l} />
+        ))}
         {hasMeta ? (
           <button
             type="button"
             onClick={() => setOpen((x) => !x)}
             aria-expanded={open}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
           >
-            <BracesIcon className="size-3" />
+            <BracesIcon className="size-3.5" />
             {open ? "Hide metadata" : "Metadata"}
           </button>
         ) : null}
       </div>
-      {open ? <pre className="max-h-60 overflow-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{JSON.stringify(meta, null, 2)}</pre> : null}
-    </div>
-  );
-}
-
-/** Counts in the thread header: our emails, follow-ups and replies, and how long the lead took. */
-function ConversationStrip({ t, messages }: { t: Thread; messages: Message[] }) {
-  const state = threadState(t);
-  const latency = replyLatency(t, messages);
-  const items = [
-    { label: "sent", value: t.outbound_count ?? messages.filter((m) => m.direction === "outbound").length, icon: SendIcon },
-    { label: t.followup_count === 1 ? "follow-up" : "follow-ups", value: t.followup_count ?? 0, icon: RepeatIcon },
-    { label: t.inbound_count === 1 ? "reply" : "replies", value: t.inbound_count ?? 0, icon: MessageSquareReplyIcon },
-  ];
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-      {items.map(({ label, value, icon: Icon }) => (
-        <span key={label} className="inline-flex items-center gap-1.5">
-          <Icon className="size-3.5" />
-          <span className="font-mono font-semibold text-foreground tabular-nums">{value}</span> {label}
-        </span>
-      ))}
-      {latency ? (
-        <span className="inline-flex items-center gap-1.5 text-success">
-          <ClockIcon className="size-3.5" /> {latency}
-        </span>
-      ) : state?.kind === "awaiting" ? (
-        <span className="inline-flex items-center gap-1.5 text-warning">
-          <ClockIcon className="size-3.5" /> {state.label}
-        </span>
-      ) : null}
+      {open ? <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs">{JSON.stringify(meta, null, 2)}</pre> : null}
     </div>
   );
 }
@@ -479,34 +527,45 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
 
   return (
     <motion.div initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.22, ease: EASE }} className="space-y-4">
-      <div className="space-y-3 border-b border-border pb-4">
+      <header className="space-y-2 border-b border-border pb-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2">
-            <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back to threads">
+            <Button variant="ghost" size="icon-sm" className="-ml-1 lg:hidden" onClick={onBack} aria-label="Back to threads">
               <ArrowLeftIcon />
             </Button>
             <div className="min-w-0 space-y-1">
-              <h2 className="text-xl font-bold leading-snug tracking-[-0.02em] break-words">{t.subject || "(no subject)"}</h2>
-              <p className="text-xs text-muted-foreground">
-                <span className="font-mono">{inbox}</span>
-                {people.length ? <> ↔ {people.slice(0, 3).join(", ")}{people.length > 3 ? ` +${people.length - 3}` : ""}</> : null}
+              <h2 className="text-lg leading-snug font-semibold tracking-[-0.02em] break-words">{t.subject || "(no subject)"}</h2>
+              <p className="truncate text-xs text-muted-foreground">
+                <span className="text-foreground/80">{inbox}</span>
+                {people.length ? (
+                  <>
+                    {" "}
+                    with {people.slice(0, 3).join(", ")}
+                    {people.length > 3 ? ` +${people.length - 3}` : ""}
+                  </>
+                ) : null}
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             {messages.length > 1 ? (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
-                aria-label={allOpen ? "Collapse all" : "Expand all"}
-                onClick={() => {
-                  setShowAll(true);
-                  setToggled(Object.fromEntries(messages.map((m) => [m.message_id, !allOpen])));
-                }}
-              >
-                {allOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label={allOpen ? "Collapse all" : "Expand all"}
+                    onClick={() => {
+                      setShowAll(true);
+                      setToggled(Object.fromEntries(messages.map((m) => [m.message_id, !allOpen])));
+                    }}
+                  >
+                    {allOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{allOpen ? "Collapse all" : "Expand all"}</TooltipContent>
+              </Tooltip>
             ) : null}
             <ConfirmDelete
               title="Delete this thread?"
@@ -524,19 +583,11 @@ export function ThreadView({ inbox, threadId, onBack, onDeleted }: { inbox: stri
             />
           </div>
         </div>
-        <ConversationStrip t={t} messages={messages} />
-        {t.labels.some((l) => l !== "unread" && !SYSTEM_LABELS.has(l)) ? (
-          <div className="flex flex-wrap gap-1.5">
-            {t.labels.filter((l) => l !== "unread" && !SYSTEM_LABELS.has(l)).map((l) => (
-              <StatusBadge key={l} status={l} />
-            ))}
-          </div>
-        ) : null}
-        <ThreadMeta t={t} />
-      </div>
+        <ThreadFacts t={t} messages={messages} />
+      </header>
 
       <ol className="relative space-y-2.5">
-        <span className="absolute top-4 bottom-4 left-[15px] w-px bg-gradient-to-b from-border via-border to-transparent" aria-hidden />
+        <span className="absolute top-4 bottom-4 left-[13.5px] w-px bg-gradient-to-b from-border via-border to-transparent" aria-hidden />
         {messages.map((m, i) => {
           if (hideMiddle && i > 0 && i < messages.length - 2) {
             if (i !== 1) return null;

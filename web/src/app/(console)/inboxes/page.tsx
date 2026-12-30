@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { FilterBar, FilterSelect, SearchField } from "@/components/filters";
 import { Label } from "@/components/ui/label";
 import { TableSkeleton } from "@/components/loading";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -226,18 +227,21 @@ export default function InboxesPage() {
         <EmptyState icon={<InboxIcon />} title="No inboxes yet" description="Create an inbox to give an agent its own email address." action={<CreateInboxDialog onCreated={() => mutate()} />} />
       ) : (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Input placeholder="Filter by address or name" value={filter} onChange={(e) => (setFilter(e.target.value), setPage(0))} className="max-w-xs" aria-label="Filter inboxes" />
-            <SegmentedTabs
-              id="inbox-sort"
-              label="Sort inboxes"
-              options={[
-                { id: "activity", label: "Latest activity" },
-                { id: "created", label: "Newest created" },
-              ]}
-              value={sort}
-              onChange={(v) => (setSort(v), setPage(0))}
-            />
+          <FilterBar
+            end={
+              <FilterSelect
+                label="Sort"
+                value={sort}
+                align="end"
+                options={[
+                  { value: "activity", label: "Latest activity" },
+                  { value: "created", label: "Newest created" },
+                ]}
+                onChange={(v) => (setSort(v), setPage(0))}
+              />
+            }
+          >
+            <SearchField value={filter} onChange={(v) => (setFilter(v), setPage(0))} placeholder="Find by address or name" label="Find inboxes" />
             <SegmentedTabs
               id="inbox-replies"
               label="Filter by replies"
@@ -249,7 +253,7 @@ export default function InboxesPage() {
               value={show}
               onChange={(v) => (setShow(v), setPage(0))}
             />
-          </div>
+          </FilterBar>
           {selected.size > 0 ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-accent/50 px-3 py-2" role="status">
               <span className="text-sm font-medium">{selected.size} selected</span>
