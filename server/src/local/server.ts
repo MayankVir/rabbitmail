@@ -37,6 +37,15 @@ loadEnvFile(join(process.cwd(), ".env"));
 const PORT = Number(process.env.PORT ?? 3001);
 const DIR = join(process.cwd(), ".rabbitmail");
 const ADMIN = process.env.RM_ADMIN_TOKEN ?? "local-admin-token";
+/**
+ * RM_ROLE splits the work between containers so slow background work can never stall requests:
+ *  - "api": answers requests, runs no scheduled jobs.
+ *  - "worker": runs the scheduled jobs (imports, sweeps, webhook retries, usage snapshots, index
+ *    builds) and answers only /health.
+ *  - "all" (the default, and local dev): both in one process.
+ */
+const ROLE = (["api", "worker", "all"] as const).find((r) => r === process.env.RM_ROLE?.trim()) ?? "all";
+const runsJobs = ROLE !== "api";
 mkdirSync(DIR, { recursive: true });
 
 async function main() {
@@ -147,7 +156,7 @@ async function main() {
     await checkPendingDomains(s);
   } else if (config.sharedDomain) {
     await ensureSharedDomain(s).catch((e) => console.error("shared domain", e));
-    await checkPendingDomains(s).catch((e) => console.error("domain check", e));
+    if (runsJobs) await checkPendingDomains(s).catch((e) => console.error("domain check", e));
   }
   const stateFile = join(DIR, "local.json");
   let state: { api_key?: string; organization_id?: string } = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
@@ -159,43 +168,45 @@ async function main() {
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
   }
 
-  // Scheduled jobs. runExclusive skips a tick while the previous run is still going (overlapping runs
-  // once stacked up and swamped the database), and every query inside goes to the jobs' own
-  // connection pool, so jobs can never take the connections the API needs. Timings: GET /admin/db/activity.
-  setInterval(
-    () =>
-      runExclusive("minute", async () => {
-        await trackJob("sweepUnpublished", () => sweepUnpublished(s)).catch(() => undefined);
-        await trackJob("processDueDeliveries", () => processDueDeliveries(s)).catch(() => undefined);
-        await trackJob("sendDueDrafts", () => sendDueDrafts(s)).catch(() => undefined);
-        await trackJob("billingSweep", () => billingSweep(s)).catch((e) => console.error("billing", e));
-        if (useAws) {
-          await trackJob("checkPendingDomains", () => checkPendingDomains(s)).catch((e) => console.error("domain check", e));
-          await trackJob("evaluateActiveOrgs", () => evaluateActiveOrgs(s)).catch((e) => console.error("reputation", e));
-          await trackJob("evaluateActiveDomains", () => evaluateActiveDomains(s)).catch((e) => console.error("domain reputation", e));
+  if (runsJobs) {
+    // Scheduled jobs. runExclusive skips a tick while the previous run is still going (overlapping runs
+    // once stacked up and swamped the database), and every query inside goes to the jobs' own
+    // connection pool, so jobs can never take the connections the API needs. Timings: GET /admin/db/activity.
+    setInterval(
+      () =>
+        runExclusive("minute", async () => {
+          await trackJob("sweepUnpublished", () => sweepUnpublished(s)).catch(() => undefined);
+          await trackJob("processDueDeliveries", () => processDueDeliveries(s)).catch(() => undefined);
+          await trackJob("sendDueDrafts", () => sendDueDrafts(s)).catch(() => undefined);
+          await trackJob("billingSweep", () => billingSweep(s)).catch((e) => console.error("billing", e));
+          if (useAws) {
+            await trackJob("checkPendingDomains", () => checkPendingDomains(s)).catch((e) => console.error("domain check", e));
+            await trackJob("evaluateActiveOrgs", () => evaluateActiveOrgs(s)).catch((e) => console.error("reputation", e));
+            await trackJob("evaluateActiveDomains", () => evaluateActiveDomains(s)).catch((e) => console.error("domain reputation", e));
+          }
+        }),
+      60_000,
+    );
+    // Usage is stored per hour, so every 30 minutes is plenty.
+    setInterval(() => runExclusive("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 30 * 60_000);
+    // Indexes the busy queries need, built in the background without blocking writes. See lib/indexes.ts.
+    void runExclusive("ensureIndexes", () => ensureIndexes(s)).catch((e) => console.error("indexes", e));
+    // Imports run in their own loop: a step can take most of a minute and must not hold up the rest.
+    let importing = false;
+    setInterval(async () => {
+      if (importing) return;
+      importing = true;
+      try {
+        while ((await trackJob("runImports", () => runImports(s, { budgetMs: 45_000 }))).ran) {
+          /* keep going while there is work */
         }
-      }),
-    60_000,
-  );
-  // Usage is stored per hour, so every 30 minutes is plenty.
-  setInterval(() => runExclusive("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 30 * 60_000);
-  // Indexes the busy queries need, built in the background without blocking writes. See lib/indexes.ts.
-  void runExclusive("ensureIndexes", () => ensureIndexes(s)).catch((e) => console.error("indexes", e));
-  // Imports run in their own loop: a step can take most of a minute and must not hold up the rest.
-  let importing = false;
-  setInterval(async () => {
-    if (importing) return;
-    importing = true;
-    try {
-      while ((await trackJob("runImports", () => runImports(s, { budgetMs: 45_000 }))).ran) {
-        /* keep going while there is work */
+      } catch (e) {
+        console.error("imports", e);
+      } finally {
+        importing = false;
       }
-    } catch (e) {
-      console.error("imports", e);
-    } finally {
-      importing = false;
-    }
-  }, 15_000);
+    }, 15_000);
+  }
 
   const router = buildRouter();
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -219,6 +230,8 @@ async function main() {
       }
       return;
     }
+    // A worker takes no traffic; it answers /health only, for the container health check.
+    if (ROLE === "worker" && url.pathname !== "/health") return void res.writeHead(404).end();
     const out = await router.handle(s, { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), headers, body }, ADMIN);
     res.writeHead(out.status, out.headers).end(out.body);
   };
@@ -232,6 +245,7 @@ async function main() {
   }).listen(PORT, () => {
     console.log(`\nRabbitMail API  http://localhost:${PORT}`);
     console.log(`Database        ${databaseUrl ? "Postgres (RM_DATABASE_URL)" : "local"}`);
+    console.log(`Role            ${ROLE}${runsJobs ? " (runs scheduled jobs)" : " (no scheduled jobs)"}`);
     console.log(`SES             ${useAws ? `real (${config.region})` : "simulated"}`);
     console.log(`Shared domain   ${config.sharedDomain}`);
     if (state.api_key) console.log(`API key         ${state.api_key}`);

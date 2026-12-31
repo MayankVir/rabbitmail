@@ -37,6 +37,55 @@ export const INDEXES: { name: string; on: string; why: string }[] = [
     on: "messages (inbox_id, direction, created_at DESC, id DESC)",
     why: "the inbox list shows each inbox's last sent and last received message",
   },
+  // Usage totals (billing page, metrics, the usage snapshot): with size_bytes in the index the sums are
+  // answered from the index alone instead of reading every message row (rows hold whole bodies).
+  {
+    name: "messages_inbox_size_idx",
+    on: "messages (inbox_id) INCLUDE (size_bytes)",
+    why: "storage and message count per inbox read every message of the inbox from the table",
+  },
+  {
+    name: "messages_pod_size_idx",
+    on: "messages (pod_id) INCLUDE (size_bytes) WHERE pod_id IS NOT NULL",
+    why: "storage and message count per pod read every message of the pod from the table",
+  },
+  {
+    name: "threads_org_live_idx",
+    on: "threads (org_id) WHERE message_count > 0",
+    why: "thread count per org checked message_count on every thread row",
+  },
+  {
+    name: "threads_inbox_live_idx",
+    on: "threads (inbox_id) WHERE message_count > 0",
+    why: "thread count per inbox checked message_count on every thread row",
+  },
+  {
+    name: "threads_pod_live_idx",
+    on: "threads (pod_id) WHERE message_count > 0 AND pod_id IS NOT NULL",
+    why: "thread count per pod checked message_count on every thread row",
+  },
+  // Metrics charts and summaries per inbox and pod (the org one already has count included).
+  {
+    name: "events_inbox_type_count_idx",
+    on: "events (inbox_id, event_type, created_at) INCLUDE (count)",
+    why: "inbox metrics, polled often by API clients, fetched every event row to add up count",
+  },
+  {
+    name: "events_pod_type_count_idx",
+    on: "events (pod_id, event_type, created_at) INCLUDE (count) WHERE pod_id IS NOT NULL",
+    why: "pod metrics fetched every event row to add up count",
+  },
+  // Allow and block lists are read on every send and every received message.
+  {
+    name: "list_entries_org_dir_idx",
+    on: "list_entries (org_id, direction) INCLUDE (pod_id, inbox_id, list_type, entry)",
+    why: "the list check on each send and receive read the whole list_entries table",
+  },
+  {
+    name: "inboxes_domain_name_idx",
+    on: "inboxes (split_part(address, '@', 2))",
+    why: "domain pages and filters match inboxes by the domain part of the address",
+  },
 ];
 
 export async function ensureIndexes(s: Services, log: (msg: string) => void = (m) => console.log(m)) {

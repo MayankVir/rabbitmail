@@ -13,6 +13,7 @@ permissions:
 env:
   AWS_REGION: ap-south-1
   SERVICE: rabbitmail-api
+  WORKER: rabbitmail-worker
 
 jobs:
   deploy:
@@ -54,28 +55,73 @@ jobs:
           test -n "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
+      # Background jobs run in a separate Lightsail service, rabbitmail-worker (same image, RM_ROLE=worker),
+      # so slow jobs never stall requests. Until that service exists the API runs them itself.
+      - name: Check for worker service
+        id: worker
+        run: |
+          if aws lightsail get-container-services --service-name "$WORKER" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No $WORKER service: the API keeps running the scheduled jobs."
+          fi
+
+      - name: Push worker image
+        id: pushworker
+        if: steps.worker.outputs.exists == 'true'
+        run: |
+          OUT=$(aws lightsail push-container-image --service-name "$WORKER" --label worker \
+            --image rabbitmail-api:${{ github.sha }} 2>&1) || { echo "$OUT"; exit 1; }
+          echo "$OUT"
+          IMAGE=$(echo "$OUT" | grep -o '":[^"]*"' | tail -1 | tr -d '"')
+          test -n "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
       # A new deployment replaces the whole config, so reuse the env vars from the live one.
-      # Secrets stay in Lightsail and never enter GitHub.
+      # Secrets stay in Lightsail and never enter GitHub. The worker gets the API's env vars.
       - name: Deploy
+        env:
+          HAS_WORKER: ${{ steps.worker.outputs.exists }}
+          API_IMAGE: ${{ steps.push.outputs.image }}
+          WORKER_IMAGE: ${{ steps.pushworker.outputs.image }}
         run: |
           # Lightsail refuses a new deployment while the previous one is still rolling out
           # (two pushes in a row), so wait until the service is idle first.
-          state() { aws lightsail get-container-services --service-name "$SERVICE" --query 'containerServices[0].state' --output text; }
-          for i in $(seq 1 60); do s=$(state); [ "$s" = "RUNNING" ] || [ "$s" = "READY" ] && break; echo "service is $s, waiting"; sleep 15; done
+          state() { aws lightsail get-container-services --service-name "$1" --query 'containerServices[0].state' --output text; }
+          idle() { for i in $(seq 1 60); do s=$(state "$1"); [ "$s" = "RUNNING" ] || [ "$s" = "READY" ] && return 0; echo "$1 is $s, waiting"; sleep 15; done; }
+          # Fail the job if the new version does not come up healthy.
+          wait_active() {
+            for i in $(seq 1 60); do
+              d=$(aws lightsail get-container-service-deployments --service-name "$1" --query 'deployments[0].[version,state]' --output text)
+              echo "$1 deployment $d"
+              case "$d" in *ACTIVE) return 0;; *FAILED) return 1;; esac
+              sleep 15
+            done
+            return 1
+          }
+
+          idle "$SERVICE"
           aws lightsail get-container-service-deployments --service-name "$SERVICE" \
             --query 'deployments[0].containers.api.environment' --output json > env.json
-          jq -n --slurpfile env env.json --arg image "${{ steps.push.outputs.image }}" '{
-            containers: { api: { image: $image, ports: {"3001":"HTTP"}, environment: $env[0] } },
+          # Without a worker, RM_ROLE is dropped so the API runs the jobs ("all").
+          jq -n --slurpfile env env.json --arg image "$API_IMAGE" --arg worker "$HAS_WORKER" '{
+            containers: { api: { image: $image, ports: {"3001":"HTTP"},
+              environment: (if $worker == "true" then $env[0] + {RM_ROLE: "api"} else $env[0] | del(.RM_ROLE) end) } },
             publicEndpoint: { containerName: "api", containerPort: 3001,
               healthCheck: { path: "/health", intervalSeconds: 10, timeoutSeconds: 5,
                              healthyThreshold: 2, unhealthyThreshold: 3, successCodes: "200" } } }' > deployment.json
+
+          if [ "$HAS_WORKER" = "true" ]; then
+            # The worker first, so jobs keep running while the API switches to RM_ROLE=api.
+            idle "$WORKER"
+            jq -n --slurpfile env env.json --arg image "$WORKER_IMAGE" '{
+              containers: { worker: { image: $image, ports: {"3001":"HTTP"}, environment: ($env[0] + {RM_ROLE: "worker"}) } } }' > worker.json
+            aws lightsail create-container-service-deployment --service-name "$WORKER" --cli-input-json file://worker.json > /dev/null
+            rm -f worker.json
+            wait_active "$WORKER" || { rm -f env.json deployment.json; exit 1; }
+          fi
+
           aws lightsail create-container-service-deployment --service-name "$SERVICE" --cli-input-json file://deployment.json > /dev/null
           rm -f env.json deployment.json
-          # Fail the job if the new version does not come up healthy.
-          for i in $(seq 1 60); do
-            d=$(aws lightsail get-container-service-deployments --service-name "$SERVICE" --query 'deployments[0].[version,state]' --output text)
-            echo "deployment $d"
-            case "$d" in *ACTIVE) exit 0;; *FAILED) exit 1;; esac
-            sleep 15
-          done
-          exit 1
+          wait_active "$SERVICE"
