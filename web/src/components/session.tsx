@@ -225,6 +225,8 @@ export function useApiData<T>(path: string | null, options: DataOptions<T> = {})
     isLoading: q.isLoading || (q.isPlaceholderData && q.isFetching),
     /** Any fetch in flight, polling included. */
     isValidating: q.isFetching,
+    /** When the shown data was fetched (ms), 0 before the first response. */
+    updatedAt: q.dataUpdatedAt,
     mutate,
   };
 }

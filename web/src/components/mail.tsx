@@ -259,7 +259,7 @@ export function ReplyBox({ inbox, message, followUp = false, onSent }: { inbox: 
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3 transition-shadow duration-200 focus-within:border-ring/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_15%,transparent)]">
+    <div className="relative rounded-lg border border-border bg-card p-3 transition-shadow duration-200 focus-within:border-ring/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_15%,transparent)]">
       <Label htmlFor="reply" className="sr-only">
         {followUp ? "Follow-up" : "Reply"}
       </Label>

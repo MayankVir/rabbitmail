@@ -6,13 +6,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FilterSelect } from "@/components/filters";
 import { InboxDot } from "@/components/thread-list";
 import { PageHeader } from "@/components/common";
-import { EventsChart, RatesChart, zipSeries } from "@/components/charts";
+import { EventsChart, Heatmap, RatesChart, zipSeries } from "@/components/charts";
+import { Freshness, RangePills, useBreakdown } from "@/components/dashboard";
+import { InboxCompare } from "@/components/inbox-compare";
+import { SegmentedTabs } from "@/components/common";
+import { THRESHOLD_NOTE } from "@/lib/thresholds";
 import { useApiData } from "@/components/session";
 import type { Bucket, Inbox, RatePoint, Series, UsagePoint } from "@/lib/types";
 import { bytes, percent } from "@/lib/format";
 import { enc } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { DateRangePicker, useDateRange } from "@/components/date-range-picker";
+import { useDateRange } from "@/components/date-range-picker";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { ChartSkeleton, Refreshing, TilesSkeleton, refreshing } from "@/components/loading";
 
@@ -21,6 +25,7 @@ const INBOUND = ["message.received", "message.received.spam", "message.received.
 const ALL = "__all__";
 
 const asPercent = (n: number) => percent(n, 1);
+const MAX_COMPARE_DAYS = 31;
 
 function total(s: Bucket[] | undefined) {
   return (s ?? []).reduce((n, b) => n + b.count, 0);
@@ -39,6 +44,14 @@ export default function AnalyticsPage() {
   const ratesQ = useApiData<Series<RatePoint>>(r?.ratesReady ? `${base}/metrics/rates?period=${r.ratePeriod}&window=86400&${r.query}` : null, opts);
   const usageQ = useApiData<Series<UsagePoint>>(`${base}/metrics/usage?period=3600`, { keepPreviousData: true });
   const [out, inb, rates, usage] = [outQ.data, inbQ.data, ratesQ.data, usageQ.data];
+  const [heat, setHeat] = useState<"message.sent" | "message.received">("message.sent");
+  const [tz] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const heatQ = useApiData<{ days: number[][] }>(`${base}/metrics/heatmap?event_type=${heat}&days=28&tz=${encodeURIComponent(tz)}`, { keepPreviousData: true, refreshInterval: 5 * 60_000 });
+  // The comparison table covers at most 31 days; longer ranges compare the last 30.
+  const longRange = !!r && r.spanHours > MAX_COMPARE_DAYS * 24;
+  const [last30] = useState(() => `start=${new Date(Math.floor(Date.now() / 3600_000) * 3600_000 - 30 * 86400_000).toISOString()}`);
+  const compareQuery = r ? (longRange ? last30 : r.query) : null;
+  const breakdownQ = useBreakdown(scope === ALL && compareQuery ? `/v0/metrics/breakdown?${compareQuery}` : null, { refreshInterval: r?.live ? 60_000 : 0 });
 
   const sent = total(out?.["message.sent"]);
   const delivered = total(out?.["message.delivered"]);
@@ -49,7 +62,7 @@ export default function AnalyticsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Telemetry"
-        description="Email volume, bounce and complaint rates, and storage. A domain is suspended when its bounce rate reaches 5%."
+        description="Email volume, bounce and complaint rates, when mail goes out, and how each inbox is doing."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <FilterSelect
@@ -61,23 +74,25 @@ export default function AnalyticsPage() {
               options={[{ value: ALL, label: "All" }, ...(inboxes?.inboxes ?? []).map((i) => ({ value: i.inbox_id, label: i.inbox_id, icon: <InboxDot address={i.inbox_id} /> }))]}
               onChange={setScope}
             />
-            <DateRangePicker range={range} resolved={r} onChange={setRange} />
+            <RangePills id="telemetry-range" range={range} resolved={r} onChange={setRange} />
           </div>
         }
       />
+      <Freshness live={!!r?.live} updatedAt={outQ.updatedAt} every={60_000} className="-mt-3" />
 
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
-          { k: "Sent", q: outQ, v: out ? sent : undefined },
-          { k: "Delivery rate", q: outQ, v: out ? (sent ? delivered / sent : null) : undefined, pct: true },
-          { k: "Open rate", q: outQ, v: out ? (sent ? opened / sent : null) : undefined, pct: true },
-          { k: "Received", q: inbQ, v: inb ? total(inb["message.received"]) : undefined },
+          { k: "Sent", q: outQ, v: out ? sent : undefined, foot: r ? r.phrase : "" },
+          { k: "Delivery rate", q: outQ, v: out ? (sent ? delivered / sent : null) : undefined, pct: true, foot: out ? `${delivered.toLocaleString()} of ${sent.toLocaleString()} sent` : "" },
+          { k: "Open rate", q: outQ, v: out ? (sent ? opened / sent : null) : undefined, pct: true, foot: out ? `${opened.toLocaleString()} opens · tracked sends only` : "" },
+          { k: "Received", q: inbQ, v: inb ? total(inb["message.received"]) : undefined, foot: inb ? `${total(inb["message.received.spam"]).toLocaleString()} more went to spam` : "" },
         ].map((s) => (
           <div key={s.k} className="rounded-lg border border-border bg-card px-4 py-3">
             <dt className="text-[13px] font-medium text-muted-foreground">{s.k}</dt>
             <dd className={cn("mt-1 font-heading text-2xl font-bold tracking-[-0.03em] transition-opacity duration-200", refreshing(s.q) && "opacity-50 delay-150")}>
               {s.v === undefined ? <Skeleton className="h-8 w-16" /> : s.v === null ? "—" : <NumberTicker value={s.v} format={s.pct ? asPercent : undefined} />}
             </dd>
+            <dd className="mt-0.5 truncate text-xs text-muted-foreground">{s.foot || "\u00a0"}</dd>
           </div>
         ))}
       </dl>
@@ -135,9 +150,12 @@ export default function AnalyticsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-sm">Bounce and complaint rates</CardTitle>
-            <CardDescription>Rolling 24-hour window. We suspend sending above 4% hard bounces or 0.1% complaints.</CardDescription>
+            <CardDescription>Each point covers the 24 hours before it. Dashed lines mark where domain warnings start and where sending pauses.</CardDescription>
           </CardHeader>
-          <CardContent>{r && !r.ratesReady ? <p className="py-20 text-center text-sm text-muted-foreground">Not enough of this range has passed yet.</p> : rates ? <Refreshing active={refreshing(ratesQ)}><RatesChart bounce={rates.bounce ?? []} complaint={rates.complaint ?? []} spanHours={r?.spanHours ?? 24} /></Refreshing> : <ChartSkeleton legend={2} />}</CardContent>
+          <CardContent className="space-y-3">
+            {r && !r.ratesReady ? <p className="py-20 text-center text-sm text-muted-foreground">Not enough of this range has passed yet.</p> : rates ? <Refreshing active={refreshing(ratesQ)}><RatesChart bounce={rates.bounce ?? []} complaint={rates.complaint ?? []} spanHours={r?.spanHours ?? 24} /></Refreshing> : <ChartSkeleton legend={2} />}
+            <p className="border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">{THRESHOLD_NOTE}</p>
+          </CardContent>
         </Card>
         <Card>
           <CardHeader>
@@ -170,6 +188,35 @@ export default function AnalyticsPage() {
             )}
           </CardContent>
         </Card>
+        <Card className="xl:col-span-2">
+          <CardHeader className="flex flex-wrap items-start justify-between gap-3 space-y-0">
+            <div className="space-y-1.5">
+              <CardTitle className="text-sm">When mail {heat === "message.sent" ? "goes out" : "comes in"}</CardTitle>
+              <CardDescription>Last 28 days by weekday and hour, in your time zone ({tz})</CardDescription>
+            </div>
+            <SegmentedTabs id="heat" label="Direction" value={heat} onChange={setHeat} options={[{ id: "message.sent", label: "Sent" }, { id: "message.received", label: "Received" }]} />
+          </CardHeader>
+          <CardContent>
+            {heatQ.data ? (
+              <Refreshing active={refreshing(heatQ)}>
+                <Heatmap days={heatQ.data.days} noun={heat === "message.sent" ? "sent" : "received"} />
+              </Refreshing>
+            ) : (
+              <ChartSkeleton className="h-48" legend={0} />
+            )}
+          </CardContent>
+        </Card>
+        {scope === ALL ? (
+          <Card className="xl:col-span-2">
+            <CardHeader>
+              <CardTitle className="text-sm">Compare inboxes</CardTitle>
+              <CardDescription>Sort by any column. Switch to the grid to spot busy or bouncing inboxes at a glance.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <InboxCompare breakdown={breakdownQ.data} loading={breakdownQ.isLoading} rangeLabel={longRange ? "the last 30 days" : (r?.phrase ?? "")} />
+            </CardContent>
+          </Card>
+        ) : null}
       </div>
     </div>
   );

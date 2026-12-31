@@ -136,6 +136,84 @@ async function loadSummary(s: Services, sc: MetricsScope, r: Range) {
   };
 }
 
+/* ------------------------------ breakdown ----------------------------- */
+
+const BREAKDOWN_TYPES = ["message.sent", "message.delivered", "message.received", "message.bounced", "message.complained", "message.opened"];
+const MAX_BREAKDOWN_DAYS = 31;
+
+/**
+ * Totals per inbox for one date range, for the console's domain and inbox tables. Inboxes with no
+ * events in the range are left out; the console fills them in from the inbox list. Domains are
+ * the sum of their inboxes, so the console groups these rows itself.
+ */
+export async function queryBreakdown(s: Services, orgId: string, sc: MetricsScope, q: { start?: Date; end?: Date }) {
+  const r = range(s, q.start, q.end);
+  if (r.end.getTime() - r.start.getTime() > MAX_BREAKDOWN_DAYS * DAY * 1000) throw badRequest(`The range must be at most ${MAX_BREAKDOWN_DAYS} days`);
+  const closed = s.now().getTime() - r.end.getTime() > 60_000;
+  const key = orgReadKey(orgId, "breakdown", sc, q.start?.toISOString() ?? null, q.end?.toISOString() ?? null);
+  return cached(s, key, closed ? 5 * 60_000 : 60_000, async () => {
+    const rows = await s.db.query<{ inbox_id: string; address: string; event_type: string; n: number; hard: number | null; last_at: string }>(
+      `SELECT e.inbox_id, i.address, e.event_type, sum(e.count)::int AS n,
+              (sum(e.count) FILTER (WHERE e.event_type = 'message.bounced' AND e.payload->'bounce'->>'type' = 'Permanent'))::int AS hard,
+              max(e.created_at) AS last_at
+         FROM events e JOIN inboxes i ON i.id = e.inbox_id
+        WHERE e.${scopeCol(sc)} = $1::uuid AND e.event_type = ANY($2::text[]) AND e.inbox_id IS NOT NULL
+          AND e.created_at >= $3::timestamptz AND e.created_at < $4::timestamptz
+        GROUP BY 1, 2, 3`,
+      [sc.id, BREAKDOWN_TYPES, r.start, r.end],
+    );
+    const by = new Map<string, { inbox_id: string; counts: Record<string, number>; hard_bounces: number; last_event_at: string }>();
+    for (const row of rows) {
+      let x = by.get(row.address);
+      if (!x) by.set(row.address, (x = { inbox_id: row.address, counts: Object.fromEntries(BREAKDOWN_TYPES.map((t) => [t, 0])), hard_bounces: 0, last_event_at: new Date(row.last_at).toISOString() }));
+      x.counts[row.event_type] = row.n;
+      if (row.event_type === "message.bounced") x.hard_bounces = row.hard ?? 0;
+      const at = new Date(row.last_at).toISOString();
+      if (at > x.last_event_at) x.last_event_at = at;
+    }
+    const inboxes = [...by.values()].map((x) => {
+      const sent = x.counts["message.sent"];
+      return { ...x, bounce_rate: sent ? x.hard_bounces / sent : null, complaint_rate: sent ? x.counts["message.complained"] / sent : null };
+    });
+    inboxes.sort((a, b) => b.counts["message.sent"] - a.counts["message.sent"] || b.counts["message.received"] - a.counts["message.received"]);
+    return { start: r.start.toISOString(), end: r.end.toISOString(), inboxes };
+  });
+}
+
+/* ------------------------------- heatmap ------------------------------ */
+
+/**
+ * When mail goes out (or comes in): counts by weekday and hour over the last `days` days, in the
+ * viewer's time zone. days[0] is Monday; each row has 24 hourly counts.
+ */
+export async function queryHeatmap(s: Services, orgId: string, sc: MetricsScope, q: { event_type?: string; days?: number; tz?: string }) {
+  const type = q.event_type ?? "message.sent";
+  if (!(METRIC_EVENT_TYPES as readonly string[]).includes(type)) throw badRequest(`Unknown event type: ${type}`);
+  const days = q.days ?? 28;
+  if (!Number.isInteger(days) || days < 1 || days > MAX_LOOKBACK_DAYS) throw badRequest(`days must be between 1 and ${MAX_LOOKBACK_DAYS}`);
+  const tz = q.tz ?? "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+  } catch {
+    throw badRequest("tz must be an IANA time zone, like Europe/London");
+  }
+  const key = orgReadKey(orgId, "heatmap", sc, type, String(days), tz);
+  return cached(s, key, 5 * 60_000, async () => {
+    const end = s.now();
+    const start = new Date(end.getTime() - days * DAY * 1000);
+    const rows = await s.db.query<{ dow: number; hour: number; n: number }>(
+      `SELECT extract(isodow FROM created_at AT TIME ZONE $5)::int AS dow, extract(hour FROM created_at AT TIME ZONE $5)::int AS hour, sum(count)::int AS n
+         FROM events
+        WHERE ${scopeCol(sc)} = $1::uuid AND event_type = $2 AND created_at >= $3::timestamptz AND created_at < $4::timestamptz
+        GROUP BY 1, 2`,
+      [sc.id, type, start, end, tz],
+    );
+    const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+    for (const row of rows) grid[row.dow - 1][row.hour] = row.n;
+    return { event_type: type, start: start.toISOString(), end: end.toISOString(), tz, days: grid };
+  });
+}
+
 /** Events for the operator console, newest first. Summaries only — payloads can hold full messages. */
 export async function listActivity(s: Services, sc: MetricsScope, q: { event_type?: string; limit: number; start?: Date; end?: Date }) {
   if (q.event_type && !(METRIC_EVENT_TYPES as readonly string[]).includes(q.event_type)) {

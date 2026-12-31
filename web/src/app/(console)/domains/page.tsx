@@ -1,7 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { GlobeIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { Fragment, useState } from "react";
+import { ChevronRightIcon, GlobeIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import Link from "next/link";
+import { byDomain, domainOf, useBreakdown, weekQuery, type Totals } from "@/components/dashboard";
+import { InboxDot } from "@/components/thread-list";
+import { THRESHOLDS } from "@/lib/thresholds";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +20,7 @@ import { podParam, useApi, useApiData, usePodFilter } from "@/components/session
 import type { Domain, Organization } from "@/lib/types";
 import { enc } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { dateTime, timeAgo } from "@/lib/format";
+import { dateTime, percent, timeAgo } from "@/lib/format";
 
 const PURPOSE: Record<string, string> = {
   receiving: "Receive mail",
@@ -280,6 +284,21 @@ function reasonText(reason: string, domain: string) {
   }
 }
 
+/** Hard bounce rate as a number and a short bar measured against the pause line. */
+function BounceCell({ t }: { t: Totals | undefined }) {
+  if (!t?.sent) return <span className="text-muted-foreground">—</span>;
+  const r = t.bounceRate ?? 0;
+  const tone = r >= THRESHOLDS.domainBounceWarn ? "bg-destructive" : r >= THRESHOLDS.domainBounceWarn * 0.5 ? "bg-warning" : "bg-success";
+  return (
+    <div className="flex items-center justify-end gap-2" title={`${t.hard.toLocaleString()} hard bounces of ${t.sent.toLocaleString()} sent. Paused at ${THRESHOLDS.domainBouncePause * 100}%.`}>
+      <span className={cn("tabular-nums", r >= THRESHOLDS.domainBounceWarn && "font-medium text-destructive")}>{percent(r, 2)}</span>
+      <span className="relative h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <span className={cn("absolute inset-y-0 left-0 rounded-full", tone)} style={{ width: `${Math.min(100, (r / THRESHOLDS.domainBouncePause) * 100)}%` }} />
+      </span>
+    </div>
+  );
+}
+
 export default function DomainsPage() {
   const [pageSize, setPageSize] = useState(25);
   const [status, setStatus] = useState("");
@@ -297,12 +316,22 @@ export default function DomainsPage() {
   const domains = data?.domains ?? [];
   const open = domains.find((d) => d.domain_id === openId) ?? null;
   const reset = () => setTokens([null]);
+  const [week] = useState(() => weekQuery());
+  const breakdown = useBreakdown(`${podId ? `/v0/pods/${podId}` : "/v0"}/metrics/breakdown?${week}`);
+  const totals = byDomain(breakdown.data);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setExpanded((s) => {
+    const n = new Set(s);
+    if (n.has(id)) n.delete(id);
+    else n.add(id);
+    return n;
+  });
 
   return (
     <div className="space-y-6">
       <PageHeader title="Domains" description="Custom domains for sending and receiving. Each gets DKIM signing, a bounce subdomain and a DMARC policy." actions={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       {isLoading ? (
-        <TableSkeleton columns={["Domain", "Status", "DNS records", "Inboxes", "Added", ""]} />
+        <TableSkeleton columns={["Domain", "Status", "DNS records", "Inboxes", "Sent · 7d", "Received · 7d", "Hard bounces · 7d", ""]} />
       ) : !domains.length && !status && page === 0 ? (
         <EmptyState icon={<GlobeIcon />} title="No custom domains" description="Inboxes use the shared domain until you add your own." action={<AddDomainDialog onAdded={() => (reset(), mutate())} />} />
       ) : (
@@ -318,14 +347,17 @@ export default function DomainsPage() {
                   <TableHead>Status</TableHead>
                   <TableHead>DNS records</TableHead>
                   <TableHead>Inboxes</TableHead>
-                  <TableHead>Added</TableHead>
+                  <TableHead className="text-right">Sent · 7d</TableHead>
+                  <TableHead className="text-right">Delivered</TableHead>
+                  <TableHead className="text-right">Received · 7d</TableHead>
+                  <TableHead className="text-right" title={`Paused at ${THRESHOLDS.domainBouncePause * 100}%`}>Hard bounces · 7d</TableHead>
                   <TableHead className="w-24" />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {!domains.length ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                    <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
                       No domains with this status.
                     </TableCell>
                   </TableRow>
@@ -333,10 +365,26 @@ export default function DomainsPage() {
                 {domains.map((d) => {
                   const req = required(d);
                   const live = req.filter((r) => r.status === "verified").length;
+                  const t = totals.get(d.domain);
+                  const isOpen = expanded.has(d.domain_id);
+                  const rows = (breakdown.data?.inboxes ?? []).filter((x) => domainOf(x.inbox_id) === d.domain);
                   return (
-                    <TableRow key={d.domain_id} className="group cursor-pointer" onClick={() => setOpenId(d.domain_id)}>
+                    <Fragment key={d.domain_id}>
+                    <TableRow className="group cursor-pointer" onClick={() => setOpenId(d.domain_id)}>
                       <TableCell>
                         <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-expanded={isOpen}
+                            aria-label={`${isOpen ? "Hide" : "Show"} inboxes on ${d.domain}`}
+                            className="-ml-1 flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggle(d.domain_id);
+                            }}
+                          >
+                            <ChevronRightIcon className={cn("size-4 transition-transform duration-200", isOpen && "rotate-90")} />
+                          </button>
                           <span className="font-mono text-[13px] font-medium">{d.domain}</span>
                           <span onClick={(e) => e.stopPropagation()}>
                             <CopyButton value={d.domain} label="Copy domain" className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" />
@@ -353,7 +401,12 @@ export default function DomainsPage() {
                         {live}/{req.length} live
                       </TableCell>
                       <TableCell>{d.inbox_count ?? "—"}</TableCell>
-                      <TableCell className="text-muted-foreground">{timeAgo(d.created_at)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{t ? t.sent.toLocaleString() : breakdown.data ? "0" : "…"}</TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">{t?.sent ? percent(t.delivered / t.sent, 1) : "—"}</TableCell>
+                      <TableCell className="text-right tabular-nums">{t ? t.received.toLocaleString() : breakdown.data ? "0" : "…"}</TableCell>
+                      <TableCell className="text-right">
+                        <BounceCell t={t} />
+                      </TableCell>
                       <TableCell>
                         <Button
                           variant="outline"
@@ -367,6 +420,41 @@ export default function DomainsPage() {
                         </Button>
                       </TableCell>
                     </TableRow>
+                    {isOpen
+                      ? rows.map((x) => {
+                          const sent = x.counts["message.sent"] ?? 0;
+                          const it = { ...t!, sent, hard: x.hard_bounces, bounceRate: x.bounce_rate } as Totals;
+                          return (
+                            <TableRow key={x.inbox_id} className="bg-muted/30 text-[13px] hover:bg-muted/50">
+                              <TableCell colSpan={4} className="py-2 pl-11">
+                                <Link href={`/inboxes/${enc(x.inbox_id)}`} className="flex min-w-0 items-center gap-2 hover:underline">
+                                  <InboxDot address={x.inbox_id} />
+                                  <span className="truncate font-mono text-xs">{x.inbox_id}</span>
+                                </Link>
+                              </TableCell>
+                              <TableCell className="py-2 text-right tabular-nums">{sent.toLocaleString()}</TableCell>
+                              <TableCell className="py-2 text-right tabular-nums text-muted-foreground">{sent ? percent((x.counts["message.delivered"] ?? 0) / sent, 1) : "—"}</TableCell>
+                              <TableCell className="py-2 text-right tabular-nums">{(x.counts["message.received"] ?? 0).toLocaleString()}</TableCell>
+                              <TableCell className="py-2 text-right">
+                                <BounceCell t={it} />
+                              </TableCell>
+                              <TableCell className="py-2" />
+                            </TableRow>
+                          );
+                        })
+                      : null}
+                    {isOpen ? (
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                        <TableCell colSpan={9} className="py-2 pl-11 text-xs text-muted-foreground">
+                          {!rows.length
+                            ? "No mail on this domain in the last 7 days."
+                            : (d.inbox_count ?? 0) > rows.length
+                              ? `${(d.inbox_count ?? 0) - rows.length} more inbox${(d.inbox_count ?? 0) - rows.length === 1 ? "" : "es"} had no mail in the last 7 days.`
+                              : `All ${rows.length} inbox${rows.length === 1 ? "" : "es"} sent or received mail in the last 7 days.`}
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                    </Fragment>
                   );
                 })}
               </TableBody>

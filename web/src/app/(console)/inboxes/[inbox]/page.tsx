@@ -63,7 +63,7 @@ function ThreadList({ inbox, selected, onSelect }: { inbox: string; selected: st
           <p className="flex h-8 items-center text-xs text-muted-foreground">Results for “{search}”</p>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+      <div className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         {search ? (
           !results ? (
             <ListSkeleton rows={3} icon={false} className="p-3" />
@@ -172,8 +172,9 @@ function Mailbox() {
   if (error) return <EmptyState icon={<InboxIcon />} title="Inbox not found" description={error.message} action={<Button asChild size="sm"><Link href="/inboxes">Back to inboxes</Link></Button>} />;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+    // On large screens the mailbox fills the viewport (minus main's padding) and only its panes scroll.
+    <div className="flex flex-col gap-5 lg:h-[calc(100dvh-3rem)] lg:min-h-[38rem]">
+      <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div className="min-w-0 space-y-1">
           <Link href="/inboxes" className="text-xs text-muted-foreground transition-colors hover:text-foreground">
             ← Inboxes
@@ -186,7 +187,7 @@ function Mailbox() {
         </div>
         <ComposeDialog inbox={inbox} onDone={() => setRefresh((n) => n + 1)} />
       </div>
-      <Tabs defaultValue="threads">
+      <Tabs defaultValue="threads" className="min-h-0 flex-1">
         <TabsList>
           <TabsTrigger value="threads">
             <MailOpenIcon /> Threads
@@ -195,12 +196,12 @@ function Mailbox() {
             <FileTextIcon /> Drafts
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="threads" className="mt-4 min-w-0">
-          <div className="grid gap-5 lg:h-[calc(100dvh-14rem)] lg:min-h-[32rem] lg:grid-cols-[minmax(320px,380px)_1fr]">
+        <TabsContent value="threads" className="mt-4 min-h-0 min-w-0">
+          <div className="grid gap-5 lg:h-full lg:grid-cols-[minmax(320px,380px)_1fr]">
             <div className={cn("min-h-0 min-w-0 lg:block", selected ? "hidden" : "block")}>
               <ThreadList key={refresh} inbox={inbox} selected={selected} onSelect={select} />
             </div>
-            <div className={cn("min-h-0 min-w-0 overflow-y-auto lg:block", selected ? "block" : "hidden")}>
+            <div className={cn("relative min-h-0 min-w-0 overflow-y-auto lg:block", selected ? "block" : "hidden")}>
               {selected ? (
                 <ThreadView key={selected} inbox={inbox} threadId={selected} onBack={() => select(null)} onDeleted={() => (select(null), setRefresh((n) => n + 1))} />
               ) : (
@@ -212,7 +213,7 @@ function Mailbox() {
             </div>
           </div>
         </TabsContent>
-        <TabsContent value="drafts" className="mt-4">
+        <TabsContent value="drafts" className="mt-4 min-h-0 lg:overflow-y-auto">
           <DraftsTab key={refresh} inbox={inbox} />
         </TabsContent>
       </Tabs>

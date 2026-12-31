@@ -212,7 +212,7 @@ function MergedMail() {
               onChange={setFilter}
             />
           </div>
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
             {isLoading || loadingInboxes ? (
               <ListSkeleton rows={7} icon={false} className="p-3" />
             ) : !threads.length ? (
@@ -240,7 +240,7 @@ function MergedMail() {
             ) : null}
           </div>
         </section>
-        <section aria-label="Conversation" className={cn("min-h-0 min-w-0 overflow-y-auto lg:block", selectedThread ? "block" : "hidden")}>
+        <section aria-label="Conversation" className={cn("relative min-h-0 min-w-0 overflow-y-auto lg:block", selectedThread ? "block" : "hidden")}>
           {selectedThread && selectedInbox ? (
             <ThreadView
               key={selectedThread}

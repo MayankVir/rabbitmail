@@ -48,7 +48,7 @@ import { createEntry, deleteEntry, deleteSuppression, listEntries, listSuppressi
 import { listDeadLetters, replayDeadLetters, sendQueueStats } from "../domain/sendQueue";
 import { retentionStatus } from "../domain/retention";
 import { importRawMessage } from "../inbound/importRaw";
-import { listActivity, queryEvents, queryRates, querySummary, queryUsage, resolveScope } from "../domain/metrics";
+import { listActivity, queryBreakdown, queryEvents, queryHeatmap, queryRates, querySummary, queryUsage, resolveScope } from "../domain/metrics";
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
 import { handleSnsPost } from "../domain/sns";
@@ -186,6 +186,16 @@ function metricsRoutes(r: Router, prefix: string, scope: (c: Ctx) => { podId?: s
   );
   r.get(`${prefix}/metrics/summary`, async (c) =>
     querySummary(c.s, c.auth.orgId, await resolveScope(c.s, c.auth, scope(c)), { start: qDate(c.query.start, "start"), end: qDate(c.query.end, "end") }),
+  );
+  r.get(`${prefix}/metrics/breakdown`, async (c) =>
+    queryBreakdown(c.s, c.auth.orgId, await resolveScope(c.s, c.auth, scope(c)), { start: qDate(c.query.start, "start"), end: qDate(c.query.end, "end") }),
+  );
+  r.get(`${prefix}/metrics/heatmap`, async (c) =>
+    queryHeatmap(c.s, c.auth.orgId, await resolveScope(c.s, c.auth, scope(c)), {
+      event_type: c.query.event_type || undefined,
+      days: c.query.days ? qInt(c.query.days, 28, 1, 90, "days") : undefined,
+      tz: c.query.tz || undefined,
+    }),
   );
   r.get(`${prefix}/metrics/rates`, async (c) =>
     queryRates(c.s, await resolveScope(c.s, c.auth, scope(c)), {

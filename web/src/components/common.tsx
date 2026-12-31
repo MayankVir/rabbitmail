@@ -258,7 +258,7 @@ export function SegmentedTabs<T extends string>({
   className,
 }: {
   id: string;
-  options: { id: T; label: React.ReactNode; count?: number }[];
+  options: { id: T; label: React.ReactNode; count?: number | string }[];
   value: T;
   onChange: (v: T) => void;
   label: string;

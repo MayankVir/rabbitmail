@@ -158,3 +158,27 @@ export function resolveRange(r: DateRange, now: number): ResolvedRange | null {
     ratesReady: spanMs >= (spanMs < HOUR ? 300_000 : HOUR),
   };
 }
+
+const SHIFT_DAYS: Partial<Record<Preset, number>> = { today: 1, yesterday: 1, "24h": 1, "7d": 7, "30d": 30 };
+const COMPARE_LABEL: Partial<Record<Preset, string>> = {
+  today: "vs yesterday at this time",
+  yesterday: "vs the day before",
+  "24h": "vs the 24 hours before",
+  "7d": "vs the 7 days before",
+  "30d": "vs the 30 days before",
+};
+
+/**
+ * The same stretch of time one period earlier, for "vs yesterday at this time" comparisons. A range
+ * running to now compares with the same hours of the earlier period, so a half-finished today is
+ * never set against a whole yesterday. null when the earlier period is past the 90-day limit.
+ */
+export function previousRange(r: DateRange, res: ResolvedRange | null, now: number): { query: string; label: string } | null {
+  if (!res || !now) return null;
+  const end = res.end ?? new Date(now);
+  const shift = (SHIFT_DAYS[r.preset] ?? 0) * DAY || end.getTime() - res.start.getTime();
+  const start = new Date(res.start.getTime() - shift);
+  if (now - start.getTime() > MAX_DAYS * DAY - HOUR) return null;
+  const prevEnd = new Date(end.getTime() - shift);
+  return { query: `start=${start.toISOString()}&end=${prevEnd.toISOString()}`, label: COMPARE_LABEL[r.preset] ?? "vs the period before" };
+}

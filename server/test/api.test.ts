@@ -678,6 +678,19 @@ describe("metrics", () => {
     expect((await h.call("GET", `/v0/metrics/summary?start=${day3}&end=${day1}`, { key })).status).toBe(400);
     expect((await h.call("GET", "/v0/metrics/summary?start=2020-01-01T00:00:00Z", { key })).status).toBe(400);
 
+    // Per-inbox totals for the console's tables, and the weekday × hour grid.
+    const breakdown = await h.call("GET", `/v0/metrics/breakdown?start=${day1}`, { key });
+    expect(breakdown.status).toBe(200);
+    expect(breakdown.body.inboxes).toHaveLength(1);
+    expect(breakdown.body.inboxes[0]).toMatchObject({ inbox_id: inboxId, hard_bounces: 1, bounce_rate: 1 / 7 });
+    expect(breakdown.body.inboxes[0].counts).toMatchObject({ "message.sent": 7, "message.bounced": 2, "message.complained": 1 });
+    expect((await h.call("GET", `/v0/metrics/breakdown?start=${new Date(Date.parse(ts) - 40 * 86400_000).toISOString()}`, { key })).status).toBe(400);
+    const heat = await h.call("GET", "/v0/metrics/heatmap?tz=UTC&days=7", { key });
+    expect(heat.status).toBe(200);
+    expect(heat.body.days).toHaveLength(7);
+    expect(heat.body.days.flat().reduce((a: number, b: number) => a + b, 0)).toBe(7);
+    expect((await h.call("GET", "/v0/metrics/heatmap?tz=Mars/Base", { key })).status).toBe(400);
+
     // The events list takes the same range (default: the last 7 days).
     const listed = await h.call("GET", `/v0/events?limit=200&event_type=message.sent&start=${day1}&end=${day3}`, { key });
     expect(listed.body.count).toBe(3);
