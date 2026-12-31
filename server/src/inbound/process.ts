@@ -126,7 +126,7 @@ export async function processInbound(s: Services, env: InboundEnvelope) {
       results.push({ inbox: inbox.address, status: "blocked_dmarc" });
       continue;
     }
-    if (rejectedByLists([from], await listEntriesFor(s.db, inbox, "receive")).length) {
+    if (rejectedByLists([from], await listEntriesFor(s, inbox, "receive")).length) {
       await recordBlocked(s, inbox, "list", from);
       results.push({ inbox: inbox.address, status: "blocked_list" });
       continue;

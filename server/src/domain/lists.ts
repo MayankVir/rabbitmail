@@ -5,6 +5,7 @@ import { isUuid } from "../lib/ids";
 import { isValidDomain, parseMailbox } from "../lib/addresses";
 import { parse, z } from "../lib/validate";
 import { findInbox } from "./inboxes";
+import { invalidateLists } from "./policy";
 
 const CreateEntry = z.object({
   direction: z.enum(["send", "receive"]),
@@ -73,6 +74,7 @@ export async function createEntry(s: Services, a: Auth, body: unknown) {
     [a.orgId, podId, inboxId, input.direction, input.type, entry, input.reason ?? null],
   );
   if (!row) throw conflict("entry_exists", `${entry} is already on this list`);
+  invalidateLists(s, a.orgId);
   return serialize({ ...row, inbox_address: inboxAddress });
 }
 
@@ -81,6 +83,7 @@ export async function deleteEntry(s: Services, a: Auth, id: string) {
   const f = scopeFilter(a, "l", 2);
   const n = await s.db.exec(`DELETE FROM list_entries l WHERE l.id = $1::uuid AND ${f.sql}`, [id, ...f.params]);
   if (!n) throw notFound("List entry");
+  invalidateLists(s, a.orgId);
 }
 
 /* Suppressions: addresses that hard-bounced or complained. Org-wide. */

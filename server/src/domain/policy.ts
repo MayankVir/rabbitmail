@@ -8,20 +8,84 @@ import { domainOf } from "../lib/addresses";
 import { describeSuspension } from "./auth";
 import { planOf } from "./orgs";
 import { storageBytes } from "./billing";
+import { cached, invalidate, peek, put } from "../lib/cache";
 
 interface ListEntry {
   list_type: "allow" | "block";
   entry: string;
 }
 
-export async function listEntriesFor(db: Db, inbox: InboxRow, direction: "send" | "receive"): Promise<ListEntry[]> {
-  return db.query<ListEntry>(
-    `SELECT list_type, entry FROM list_entries
-      WHERE org_id = $1::uuid AND direction = $2
-        AND (pod_id IS NULL OR pod_id = $3::uuid)
-        AND (inbox_id IS NULL OR inbox_id = $4::uuid)`,
-    [inbox.org_id, direction, inbox.pod_id, inbox.id],
+/** Cache ages. Writes in this process clear entries at once; see lib/cache.ts. */
+const LISTS_TTL_MS = 30_000;
+const DOMAIN_TTL_MS = 30_000;
+const STORAGE_TTL_MS = 5 * 60_000;
+/** The daily/monthly send totals are re-read at most this often; sends in between are counted locally. */
+const SEND_USAGE_TTL_MS = 60_000;
+
+/**
+ * The org's allow/block entries that apply to this inbox. All of the org's entries for a direction
+ * are cached together (read on every send and every received message) and filtered here.
+ */
+export async function listEntriesFor(s: Services, inbox: InboxRow, direction: "send" | "receive"): Promise<ListEntry[]> {
+  const all = await cached(s, `lists:${inbox.org_id}:${direction}`, LISTS_TTL_MS, () =>
+    s.db.query<ListEntry & { pod_id: string | null; inbox_id: string | null }>(
+      "SELECT list_type, entry, pod_id, inbox_id FROM list_entries WHERE org_id = $1::uuid AND direction = $2",
+      [inbox.org_id, direction],
+    ),
   );
+  return all.filter((e) => (e.pod_id === null || e.pod_id === inbox.pod_id) && (e.inbox_id === null || e.inbox_id === inbox.id));
+}
+
+/** Call after changing an org's list entries. */
+export function invalidateLists(s: Services, orgId: string) {
+  invalidate(s, `lists:${orgId}:`);
+}
+
+export interface SendDomain {
+  name: string;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  ses_tenant: string | null;
+}
+
+/** The sending domain's suspension and SES tenant, cached briefly. */
+export async function sendDomain(s: Services, domainId: string): Promise<SendDomain | null> {
+  return cached(s, `domain:${domainId}`, DOMAIN_TTL_MS, () =>
+    s.db.one<SendDomain>("SELECT name, suspended_at, suspended_reason, ses_tenant FROM domains WHERE id = $1::uuid", [domainId]),
+  );
+}
+
+/** Call after suspending, unsuspending or changing the tenant of a domain. */
+export function invalidateDomain(s: Services, domainId: string) {
+  invalidate(s, `domain:${domainId}`);
+}
+
+/**
+ * Emails sent today (last 24h) and this month. Summing the events on every send read more rows as
+ * the day went on; now the totals are read once a minute and this process's sends are added on top.
+ */
+async function sendUsage(s: Services, orgId: string, withMonth: boolean): Promise<{ day: number; month: number }> {
+  const key = `sendusage:${orgId}`;
+  const hit = peek<{ day: number; month: number; withMonth: boolean }>(s, key);
+  if (hit && hit.ageMs < SEND_USAGE_TTL_MS && (hit.value.withMonth || !withMonth)) return hit.value;
+  const now = s.now();
+  const usage = await s.db.one<{ day: number; month: number }>(
+    `SELECT coalesce(sum(count) FILTER (WHERE created_at > $2::timestamptz - interval '1 day'), 0)::int AS day,
+            coalesce(sum(count) FILTER (WHERE created_at >= date_trunc('month', $2::timestamptz)), 0)::int AS month
+       FROM events
+      WHERE org_id = $1::uuid AND event_type = 'message.sent'
+        AND created_at >= ${withMonth ? "least(date_trunc('month', $2::timestamptz), $2::timestamptz - interval '1 day')" : "$2::timestamptz - interval '1 day'"}`,
+    [orgId, now],
+  );
+  const value = { day: usage?.day ?? 0, month: usage?.month ?? 0, withMonth };
+  put(s, key, value);
+  return value;
+}
+
+/** Count a send against the cached totals (the event row is the durable record). */
+export function countSend(s: Services, orgId: string, n: number) {
+  const hit = peek<{ day: number; month: number; withMonth: boolean }>(s, `sendusage:${orgId}`);
+  if (hit) put(s, `sendusage:${orgId}`, { ...hit.value, day: hit.value.day + n, month: hit.value.month + n }, s.now().getTime() - hit.ageMs);
 }
 
 const matches = (address: string, entry: string) =>
@@ -41,10 +105,7 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
     throw forbidden("inbox_suspended", "Message rejected: this inbox has been suspended", "Contact support.");
   }
   if (inbox.domain_id) {
-    const dom = await db.one<{ name: string; suspended_at: string | null; suspended_reason: string | null }>(
-      "SELECT name, suspended_at, suspended_reason FROM domains WHERE id = $1::uuid",
-      [inbox.domain_id],
-    );
+    const dom = await sendDomain(s, inbox.domain_id);
     if (dom?.suspended_at) {
       throw forbidden(
         "domain_suspended",
@@ -59,7 +120,7 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
     if (pod?.suspended_at) throw forbidden("pod_suspended", "Message rejected: this pod has been suspended", "Contact support.");
   }
 
-  const rejected = rejectedByLists(recipients, await listEntriesFor(db, inbox, "send"));
+  const rejected = rejectedByLists(recipients, await listEntriesFor(s, inbox, "send"));
   if (rejected.length) {
     throw forbidden("recipient_blocked", `Your send lists do not allow: ${rejected.join(", ")}`, "Update your allow/block lists.", {
       recipients: rejected,
@@ -81,16 +142,7 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
 
   const plan = planOf(s, a.org);
   if (plan.dailySend !== null || plan.monthlySend !== null) {
-    const now = s.now();
-    // Read only as far back as a limit needs: a plan with no monthly cap reads one day, not the month.
-    const usage = await db.one<{ day: number; month: number }>(
-      `SELECT coalesce(sum(count) FILTER (WHERE created_at > $2::timestamptz - interval '1 day'), 0)::int AS day,
-              coalesce(sum(count) FILTER (WHERE created_at >= date_trunc('month', $2::timestamptz)), 0)::int AS month
-         FROM events
-        WHERE org_id = $1::uuid AND event_type = 'message.sent'
-          AND created_at >= ${plan.monthlySend !== null ? "least(date_trunc('month', $2::timestamptz), $2::timestamptz - interval '1 day')" : "$2::timestamptz - interval '1 day'"}`,
-      [a.orgId, now],
-    );
+    const usage = await sendUsage(s, a.orgId, plan.monthlySend !== null);
     const n = recipients.length;
     if (plan.dailySend !== null && usage!.day + n > plan.dailySend) {
       throw forbidden("send_limit_exceeded", `Daily send limit of ${plan.dailySend} emails reached`, "Wait, or upgrade your plan on the Billing page.", {
@@ -107,7 +159,7 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
   }
 
   if (plan.storageGb !== null && plan.storageGb !== undefined) {
-    const used = await storageBytes(s, a.orgId);
+    const used = await cached(s, `storage:${a.orgId}`, STORAGE_TTL_MS, () => storageBytes(s, a.orgId));
     if (used > plan.storageGb * 1024 ** 3) {
       throw forbidden("storage_limit_exceeded", `Your plan's ${plan.storageGb} GB of stored mail is full`, "Delete old messages, or upgrade your plan or add storage on the Billing page.", {
         limit_gb: plan.storageGb,

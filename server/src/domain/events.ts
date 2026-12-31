@@ -6,6 +6,7 @@
 import type { Db } from "../lib/db";
 import type { EventRecord, Services } from "../lib/services";
 import { eventId } from "../lib/ids";
+import { defer } from "../lib/background";
 
 export const DELIVERABLE_EVENT_TYPES = [
   "message.received",
@@ -76,7 +77,10 @@ export async function insertEvent(db: Db, e: NewEvent, now: Date): Promise<Event
   return row;
 }
 
-/** Run fn in a transaction with an emit() helper; publish the emitted events after commit. */
+/**
+ * Run fn in a transaction with an emit() helper. The emitted events are published after commit, in
+ * the background: the caller (a send, an SES notification, inbound mail) does not wait for webhooks.
+ */
 export async function withEvents<T>(s: Services, fn: (db: Db, emit: Emit) => Promise<T>): Promise<T> {
   const emitted: EventRecord[] = [];
   const out = await s.db.tx(async (db) => {
@@ -87,8 +91,13 @@ export async function withEvents<T>(s: Services, fn: (db: Db, emit: Emit) => Pro
     };
     return fn(db, emit);
   });
-  await publish(s, emitted);
+  publishLater(s, emitted);
   return out;
+}
+
+/** Publish after the current request returns. If this process dies first, the sweeper publishes them. */
+export function publishLater(s: Services, events: EventRecord[]) {
+  if (events.length) defer(s, "publish", () => publish(s, events));
 }
 
 export async function publish(s: Services, events: EventRecord[]) {

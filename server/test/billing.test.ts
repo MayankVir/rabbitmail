@@ -282,6 +282,8 @@ describe("storage limit", () => {
       "INSERT INTO usage_snapshots (scope_type, scope_id, metric, value, taken_at) VALUES ('org', $1::uuid, 'storage_bytes', $2::bigint, $3::timestamptz)",
       [orgId, 4 * 1024 ** 3, new Date(h.clock.t)],
     );
+    // The stored-mail total is cached for 5 minutes (snapshots are hourly anyway).
+    h.advance(5 * 60_000 + 1);
     const r = await send();
     expect(r.status).toBe(403);
     expect(r.body.code).toBe("storage_limit_exceeded");

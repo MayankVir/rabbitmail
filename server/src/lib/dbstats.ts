@@ -11,6 +11,7 @@
  * Nothing here changes how queries run. It all resets when the server restarts.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { backgroundStats } from "./background";
 
 const SLOW_MS = Number(process.env.RM_DB_SLOW_MS ?? 1000);
 const LOG_MS = Number(process.env.RM_DB_LOG_MS ?? 5000);
@@ -291,6 +292,12 @@ export async function dbActivity(opts: { top?: number } = {}) {
     pool: inspector ? { ...inspector.pool(), max_waiting_seen: maxWaiting, max_wait_ms: maxWaitMs, connect_timeouts: connectTimeouts } : null,
     jobs: Object.fromEntries(jobs),
     slowest_statements: byMax.map((s) => ({ ...s, mean_ms: Math.round(s.total_ms / s.count), total_ms: Math.round(s.total_ms) })),
+    // By number of runs: with a load test, the change in these counts per email sent is the cost of a send.
+    busiest_statements: [...shapes.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, top)
+      .map((s) => ({ sql: s.sql, count: s.count, mean_ms: Math.round(s.total_ms / s.count), errors: s.errors })),
+    background: backgroundStats(),
     statement_shapes: shapes.size,
     statements_not_tracked: otherShapes,
     recent_slow: events,

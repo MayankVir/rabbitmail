@@ -9,6 +9,7 @@ import { fanoutEvent } from "../src/domain/webhooks";
 import { buildMime } from "../src/domain/mime";
 import { checkPendingDomains } from "../src/domain/domains";
 import { processInbound, type InboundEnvelope } from "../src/inbound/process";
+import { drainBackground } from "../src/lib/background";
 
 export const ADMIN = "test-admin-token-0123456789";
 export const SHARED = "agents.rabbitmail.test";
@@ -105,6 +106,8 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
     const headers: Record<string, string> = { ...(o.headers ?? {}) };
     if (o.key) headers.authorization = `Bearer ${o.key}`;
     const res = await router.handle(s, { method, path: p, query, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }, ADMIN);
+    // Background work (event publishing) runs after the response; tests look at its results.
+    await drainBackground(s);
     let body: any = res.body;
     try {
       body = res.body ? JSON.parse(res.body) : null;
@@ -142,12 +145,14 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
       const sesId = `in${Math.random().toString(36).slice(2)}`;
       const key = `inbound/${sesId}`;
       await blob.put(key, raw);
-      return processInbound(s, {
+      const out = await processInbound(s, {
         sesMessageId: sesId,
         recipients,
         rawKey: key,
         verdicts: { spam: "PASS", virus: "PASS", spf: "PASS", dkim: "PASS", dmarc: "PASS", ...verdicts },
       });
+      await drainBackground(s);
+      return out;
     },
     close: () => pg.close(),
   };

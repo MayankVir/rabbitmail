@@ -19,6 +19,7 @@ import { open, seal } from "../../lib/secretBox";
 import { agentmail, AGENTMAIL_BASES, SourceError, SourceRateLimited } from "./agentmail";
 import { rethreadOrphanReplies } from "../rethread";
 import { isAgentMailDomain, SOURCE, type ImportOptions, type ImportRow } from "./engine";
+import { invalidateDomain } from "../policy";
 
 export { runImports } from "./engine";
 
@@ -382,6 +383,7 @@ export async function applyImport(s: Services, a: Auth, id: string) {
       await s.mailer.ensureTenant(tenantName(T));
       await s.mailer.associateIdentity(tenantName(T), d.name);
       await s.db.exec("UPDATE domains SET ses_tenant = $2 WHERE id = $1::uuid", [d.id, tenantName(T)]);
+      invalidateDomain(s, d.id);
     } catch (e) {
       s.log("warn", "import apply: tenant move failed", { domain: d.name, error: String(e) });
     }

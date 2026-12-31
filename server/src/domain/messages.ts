@@ -6,7 +6,7 @@ import { canonicalRecipient, domainOf, formatMailbox, parseMailbox, toList, uniq
 import { addressList, labelList, parse, z } from "../lib/validate";
 import { findInbox, type InboxRow } from "./inboxes";
 import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, type OutgoingAttachment } from "./mime";
-import { checkSendPolicy } from "./policy";
+import { checkSendPolicy, countSend, sendDomain } from "./policy";
 import { withEvents } from "./events";
 import { tenantName } from "./domains";
 import {
@@ -568,8 +568,14 @@ function mapSesError(e: any): never {
 }
 
 /**
- * The send pipeline: policy checks → MIME → S3 → message row (queued) → SES → mark sent + event.
- * If SES rejects the message, the queued row is removed so nothing half-sent is left behind.
+ * The send pipeline: policy checks → MIME → S3 → SES → one transaction (thread, message as sent,
+ * the message.sent event) → respond. Webhooks and WebSockets are published in the background, and
+ * delivery, bounces and opens arrive later from SES and update the message on their own.
+ *
+ * Nothing is written to the database before SES accepts the message, so a rejected send leaves
+ * nothing behind but its S3 objects, which are removed. If the database write fails after SES
+ * accepted the message, the mail is out: the write is retried in the background and the caller
+ * still gets its ids.
  */
 export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoing) {
   assertCanSend(a);
@@ -591,7 +597,7 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   // Pods are per thread: a source key in the metadata picks the thread's pod (never a conflict);
   // otherwise a reply stays in its thread's pod and a new thread takes the inbox's.
   const parentThread = parent?.thread_id
-    ? await s.db.one<{ pod_id: string | null }>("SELECT pod_id FROM threads WHERE id = $1::uuid", [parent.thread_id])
+    ? await s.db.one<{ pod_id: string | null; metadata: Metadata }>("SELECT pod_id, metadata FROM threads WHERE id = $1::uuid", [parent.thread_id])
     : null;
   const podId = await podForSend(s, a, inbox, out.metadata ?? {}, parentThread ? parentThread.pod_id : undefined);
 
@@ -623,58 +629,18 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   const text = out.text ?? (out.html ? htmlToText(out.html) : "");
   const body: MessageBody = { text: out.text, html: out.html, extracted_text: text, extracted_html: out.html };
   const attRows = out.attachments.map((x, i) => ({ id: uuid(), key: `${prefix}/att/${i}`, x }));
+  const blobKeys = [`${prefix}/raw.eml`, `${prefix}/body.json`, ...attRows.map((r) => r.key)];
   await Promise.all([
     s.blob.put(`${prefix}/raw.eml`, raw, "message/rfc822"),
     s.blob.put(`${prefix}/body.json`, JSON.stringify(body), "application/json"),
     ...attRows.map((r) => s.blob.put(r.key, r.x.content, r.x.contentType)),
   ]);
 
-  const labels = [...new Set([SYSTEM_LABEL_SENT, ...out.labels])].sort();
-  const now = s.now();
-  let meta: Metadata = {};
-  const threadId = await s.db.tx(async (db) => {
-    let tId = parent?.thread_id;
-    // The thread carries the merged metadata; each message stores the thread's metadata as of its send.
-    const existing = tId ? await db.one<{ metadata: Metadata }>("SELECT metadata FROM threads WHERE id = $1::uuid", [tId]) : null;
-    meta = out.metadata ? mergeMetadata(existing?.metadata, out.metadata) : (existing?.metadata ?? {});
-    const derived = derivedColumns(meta, out.to[0] ?? out.cc[0] ?? null);
-    if (!tId) {
-      const t = await db.one<{ id: string }>(
-        `INSERT INTO threads (org_id, pod_id, inbox_id, subject, last_message_at, metadata, campaign_id, lead_email)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6::jsonb, $7, $8) RETURNING id`,
-        [inbox.org_id, podId, inbox.id, out.subject, now, meta, derived.campaign_id, derived.lead_email],
-      );
-      tId = t!.id;
-    } else if (out.metadata) {
-      await db.exec(
-        "UPDATE threads SET metadata = $2::jsonb, campaign_id = $3, lead_email = coalesce(lead_email, $4) WHERE id = $1::uuid",
-        [tId, meta, derived.campaign_id, derived.lead_email],
-      );
-    }
-    if (parentThread && parentThread.pod_id !== podId) await setThreadsPod(db, [tId], podId);
-    await db.exec(
-      `INSERT INTO messages (id, org_id, pod_id, inbox_id, thread_id, direction, rfc_message_id, alt_message_id, from_addr,
-         to_addrs, cc_addrs, bcc_addrs, reply_to, subject, preview, labels, in_reply_to, references_ids, headers, size_bytes,
-         raw_key, body_key, has_attachments, status, track_opens, search_tsv, sent_at, created_at, metadata, campaign_id, lead_email)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'outbound', $6, $6, $7, $8::text[], $9::text[], $10::text[],
-         $11::text[], $12, $13, $14::text[], $15, $16::text[], $17::jsonb, $18::bigint, $19, $20, $21::boolean, 'queued',
-         $22::boolean, to_tsvector('simple', $23), $24::timestamptz, $24::timestamptz, $25::jsonb, $26, $27)`,
-      [
-        id, inbox.org_id, podId, inbox.id, tId, messageId, inbox.address, out.to, out.cc, out.bcc, out.replyTo,
-        out.subject, makePreview(text), labels, parent?.rfc_message_id ?? null, references, {}, raw.length,
-        `${prefix}/raw.eml`, `${prefix}/body.json`, attRows.length > 0, out.trackOpens,
-        `${out.subject} ${text}`.slice(0, 100_000), now, meta, derived.campaign_id, derived.lead_email,
-      ],
-    );
-    for (const r of attRows) {
-      await db.exec(
-        `INSERT INTO attachments (id, message_id, org_id, filename, content_type, size_bytes, content_id, inline, s3_key)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::bigint, $7, $8::boolean, $9)`,
-        [r.id, id, inbox.org_id, r.x.filename ?? null, r.x.contentType ?? null, r.x.content.length, r.x.contentId ?? null, !!r.x.inline, r.key],
-      );
-    }
-    return tId;
-  });
+  // A reply joins its parent's thread; a new thread gets its id now, so nothing waits on the database.
+  const threadId = parent?.thread_id ?? uuid();
+  const isNewThread = !parent?.thread_id;
+  const meta: Metadata = out.metadata ? mergeMetadata(parentThread?.metadata, out.metadata) : (parentThread?.metadata ?? {});
+  const derived = derivedColumns(meta, out.to[0] ?? out.cc[0] ?? null);
 
   let sesMessageId: string;
   try {
@@ -693,39 +659,152 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
       sesMessageId = (await send(undefined)).sesMessageId;
     }
   } catch (e) {
-    await s.db.tx(async (db) => {
-      await db.exec("DELETE FROM messages WHERE id = $1::uuid", [id]);
-      await db.exec("DELETE FROM threads WHERE id = $1::uuid AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = $1::uuid)", [threadId]);
-    });
-    await s.blob.delete([`${prefix}/raw.eml`, `${prefix}/body.json`, ...attRows.map((r) => r.key)]).catch(() => undefined);
+    await s.blob.delete(blobKeys).catch(() => undefined);
     mapSesError(e);
   }
+  countSend(s, inbox.org_id, recipients.length);
 
+  const now = s.now();
   const rfcId = `<${sesMessageId}@${s.config.sesMessageIdDomain}>`;
-  return withEvents(s, async (db, emit) => {
-    await db.exec(
-      `UPDATE messages SET status = 'sent', ses_message_id = $2, rfc_message_id = $3 WHERE id = $1::uuid`,
-      [id, sesMessageId, rfcId],
-    );
-    await db.exec("SELECT refresh_thread($1::uuid)", [threadId]);
-    const sent = (await db.one<MessageRow>(
-      `SELECT ${MSG_COLS} FROM messages m JOIN inboxes i ON i.id = m.inbox_id WHERE m.id = $1::uuid`,
-      [id],
-    ))!;
-    await emit({
-      org_id: inbox.org_id,
-      pod_id: podId,
-      inbox_id: inbox.id,
-      event_type: "message.sent",
-      message_id: id,
-      count: recipients.length,
-      data: {
-        message: serializeMessage(sent),
-        send: { inbox_id: inbox.address, thread_id: threadId, message_id: id, timestamp: now.toISOString(), recipients },
-      },
+  const labels = [...new Set([SYSTEM_LABEL_SENT, ...out.labels])].sort();
+  const preview = makePreview(text);
+  const row: MessageRow = {
+    id,
+    org_id: inbox.org_id,
+    pod_id: podId,
+    inbox_id: inbox.id,
+    inbox_address: inbox.address,
+    thread_id: threadId,
+    direction: "outbound",
+    rfc_message_id: rfcId,
+    alt_message_id: messageId,
+    ses_message_id: sesMessageId,
+    from_addr: inbox.address,
+    to_addrs: out.to,
+    cc_addrs: out.cc,
+    bcc_addrs: out.bcc,
+    reply_to: out.replyTo,
+    subject: out.subject,
+    preview,
+    labels,
+    in_reply_to: parent?.rfc_message_id ?? null,
+    references_ids: references,
+    headers: {},
+    size_bytes: raw.length,
+    raw_key: `${prefix}/raw.eml`,
+    body_key: `${prefix}/body.json`,
+    has_attachments: attRows.length > 0,
+    status: "sent",
+    delivery_status: null,
+    auth_results: null,
+    track_opens: out.trackOpens,
+    opened_at: null,
+    sent_at: now.toISOString(),
+    metadata: meta,
+    campaign_id: derived.campaign_id,
+    lead_email: derived.lead_email,
+    created_at: now.toISOString(),
+  };
+
+  // Thread totals are updated in place (one more message), instead of recounting the whole thread.
+  const record = () =>
+    withEvents(s, async (db, emit) => {
+      if (isNewThread) {
+        await db.exec(
+          `INSERT INTO threads (id, org_id, pod_id, inbox_id, subject, preview, senders, recipients, labels, message_count,
+             size_bytes, has_attachments, last_message_id, last_message_at, metadata, campaign_id, lead_email)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7::text[], $8::text[], $9::text[], 1, $10::bigint, $11::boolean,
+             $12::uuid, $13::timestamptz, $14::jsonb, $15, $16)`,
+          [
+            threadId, inbox.org_id, podId, inbox.id, out.subject, preview, [inbox.address], sortedUnique([...out.to, ...out.cc]),
+            labels, raw.length, attRows.length > 0, id, now, meta, derived.campaign_id, derived.lead_email,
+          ],
+        );
+      } else {
+        await db.exec(
+          `UPDATE threads SET
+             message_count = message_count + 1,
+             size_bytes = size_bytes + $2::bigint,
+             has_attachments = has_attachments OR $3::boolean,
+             labels = array(SELECT DISTINCT x FROM unnest(labels || $4::text[]) x ORDER BY x),
+             senders = array(SELECT DISTINCT x FROM unnest(senders || ARRAY[$5::text]) x ORDER BY x),
+             recipients = array(SELECT DISTINCT x FROM unnest(recipients || $6::text[]) x ORDER BY x),
+             last_message_id = $7::uuid, last_message_at = greatest(last_message_at, $8::timestamptz), preview = $9,
+             subject = coalesce(subject, $10)
+             ${out.metadata ? ", metadata = $11::jsonb, campaign_id = $12, lead_email = coalesce(lead_email, $13)" : ""}
+           WHERE id = $1::uuid`,
+          [
+            threadId, raw.length, attRows.length > 0, labels, inbox.address, [...out.to, ...out.cc], id, now, preview, out.subject,
+            ...(out.metadata ? [meta, derived.campaign_id, derived.lead_email] : []),
+          ],
+        );
+        if (parentThread && parentThread.pod_id !== podId) await setThreadsPod(db, [threadId], podId);
+      }
+      await db.exec(
+        `INSERT INTO messages (id, org_id, pod_id, inbox_id, thread_id, direction, rfc_message_id, alt_message_id, ses_message_id,
+           from_addr, to_addrs, cc_addrs, bcc_addrs, reply_to, subject, preview, labels, in_reply_to, references_ids, headers,
+           size_bytes, raw_key, body_key, has_attachments, status, track_opens, search_tsv, sent_at, created_at, metadata,
+           campaign_id, lead_email)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'outbound', $6, $7, $8, $9, $10::text[], $11::text[], $12::text[],
+           $13::text[], $14, $15, $16::text[], $17, $18::text[], '{}'::jsonb, $19::bigint, $20, $21, $22::boolean, 'sent',
+           $23::boolean, to_tsvector('simple', $24), $25::timestamptz, $25::timestamptz, $26::jsonb, $27, $28)`,
+        [
+          id, inbox.org_id, podId, inbox.id, threadId, rfcId, messageId, sesMessageId, inbox.address, out.to, out.cc, out.bcc,
+          out.replyTo, out.subject, preview, labels, parent?.rfc_message_id ?? null, references, raw.length, row.raw_key,
+          row.body_key, attRows.length > 0, out.trackOpens, `${out.subject} ${text}`.slice(0, 100_000), now, meta,
+          derived.campaign_id, derived.lead_email,
+        ],
+      );
+      for (const r of attRows) {
+        await db.exec(
+          `INSERT INTO attachments (id, message_id, org_id, filename, content_type, size_bytes, content_id, inline, s3_key)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::bigint, $7, $8::boolean, $9)`,
+          [r.id, id, inbox.org_id, r.x.filename ?? null, r.x.contentType ?? null, r.x.content.length, r.x.contentId ?? null, !!r.x.inline, r.key],
+        );
+      }
+      await emit({
+        org_id: inbox.org_id,
+        pod_id: podId,
+        inbox_id: inbox.id,
+        event_type: "message.sent",
+        message_id: id,
+        count: recipients.length,
+        data: {
+          message: serializeMessage(row),
+          send: { inbox_id: inbox.address, thread_id: threadId, message_id: id, timestamp: now.toISOString(), recipients },
+        },
+      });
     });
-    return { message_id: id, thread_id: threadId, rfc_message_id: rfcId, pod_id: podId, metadata: meta };
-  });
+
+  try {
+    await record();
+  } catch (e) {
+    // SES already has the message: never report it as failed. Keep trying in the background, and log
+    // everything needed to restore the row by hand if this process stops before it succeeds.
+    s.log("error", "sent message not saved; retrying in background", { message_id: id, thread_id: threadId, ses_message_id: sesMessageId, error: String((e as Error)?.message ?? e) });
+    // Not in the background queue: a retry waits minutes and must not hold up event publishing.
+    void retry(s, record, id);
+  }
+  return { message_id: id, thread_id: threadId, rfc_message_id: rfcId, pod_id: podId, metadata: meta };
+}
+
+/** Retry a write that must not be lost: up to 8 tries over about 4 minutes. */
+async function retry(s: Services, fn: () => Promise<unknown>, id: string) {
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, Math.min(60_000, 1000 * 2 ** i)));
+    try {
+      await fn();
+      s.log("warn", "sent message saved after retry", { message_id: id, attempt: i + 1 });
+      return;
+    } catch (e) {
+      if (/duplicate key/i.test(String((e as Error)?.message))) return; // an earlier try did commit
+    }
+  }
+  s.log("error", "sent message could not be saved", { message_id: id });
+}
+
+function sortedUnique(xs: string[]) {
+  return [...new Set(xs)].sort();
 }
 
 function uniqueRefs(refs: string[]) {
@@ -736,7 +815,7 @@ function uniqueRefs(refs: string[]) {
 /** The SES tenant for a send: the domain's own tenant, or the org's tenant when tenants are on globally. */
 async function sendingTenant(s: Services, inbox: { org_id: string; domain_id: string | null }) {
   if (inbox.domain_id) {
-    const d = await s.db.one<{ ses_tenant: string | null }>("SELECT ses_tenant FROM domains WHERE id = $1::uuid", [inbox.domain_id]);
+    const d = await sendDomain(s, inbox.domain_id);
     if (d?.ses_tenant) return d.ses_tenant;
   }
   return s.config.sesTenantsEnabled ? tenantName(inbox.org_id) : undefined;

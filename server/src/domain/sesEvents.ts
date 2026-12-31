@@ -53,7 +53,10 @@ export function unwrapSesEvent(body: any): SesEventDetail | null {
 export async function handleSesEvent(s: Services, d: SesEventDetail): Promise<string> {
   const tagged = d.mail.tags?.rm_message?.[0];
   const m = await s.db.one<any>(
-    `SELECT m.*, i.address AS inbox_address FROM messages m JOIN inboxes i ON i.id = m.inbox_id
+    // Only the columns used below: the full row carries the search text and is read on every SES event.
+    `SELECT m.id, m.org_id, m.pod_id, m.inbox_id, m.thread_id, m.ses_message_id, m.to_addrs, m.cc_addrs, m.bcc_addrs, m.opened_at,
+            m.metadata, m.campaign_id, m.lead_email, i.address AS inbox_address
+       FROM messages m JOIN inboxes i ON i.id = m.inbox_id
       WHERE ${tagged ? "m.id = $1::uuid" : "m.ses_message_id = $1"}`,
     [tagged ?? d.mail.messageId],
   );

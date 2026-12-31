@@ -288,11 +288,12 @@ async function attempt(s: Services, delivery: any, webhook: any, ev: EventRecord
 }
 
 /** Fan one event out: create a delivery per matching webhook, try each now, push to WebSockets. */
-export async function fanoutEvent(s: Services, eventId: string) {
-  const ev = await s.db.one<EventRecord>(
-    "SELECT id, org_id, pod_id, inbox_id, event_type, payload, created_at FROM events WHERE id = $1",
-    [eventId],
-  );
+export async function fanoutEvent(s: Services, event: string | EventRecord) {
+  // The publisher already holds the record; only a bare id needs reading back.
+  const ev =
+    typeof event === "string"
+      ? await s.db.one<EventRecord>("SELECT id, org_id, pod_id, inbox_id, event_type, payload, created_at FROM events WHERE id = $1", [event])
+      : event;
   if (!ev) return { webhooks: 0, sockets: 0 };
   const hooks = await s.db.query<any>(
     `SELECT * FROM webhooks

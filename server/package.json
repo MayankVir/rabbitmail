@@ -17,7 +17,8 @@
     "synth": "cdk synth",
     "deploy": "cdk deploy --require-approval never",
     "bootstrap:org": "tsx scripts/bootstrap.ts",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "loadtest:send": "tsx scripts/loadtest-send.ts"
   },
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1173.0",

@@ -13,6 +13,7 @@ import type { Services } from "../lib/services";
 import { buildMime } from "./mime";
 import { withEvents } from "./events";
 import { suspendOrganization } from "./orgs";
+import { invalidateDomain } from "./policy";
 
 export interface OrgRates {
   sent: number;
@@ -231,6 +232,7 @@ export async function evaluateDomain(s: Services, domainId: string): Promise<"su
       await emit({ org_id: d.org_id!, pod_id: d.pod_id, event_type: "domain.suspended", data: { domain: { ...base, reason } } });
       return true;
     });
+    invalidateDomain(s, d.id);
     if (!won) return null;
     s.log("warn", "domain suspended", { domain: d.name, reason, ...stats });
     const what = reason === "message.complained" ? `spam complaint rate of ${pct(r.complaintRate)}` : `bounce rate of ${pct(r.bounceRate)}`;
@@ -301,5 +303,6 @@ export async function unsuspendDomain(s: Services, domainId: string) {
       WHERE id = $1::uuid`,
     [domainId, s.now()],
   );
+  invalidateDomain(s, domainId);
   return n > 0;
 }

@@ -14,6 +14,7 @@ import { planOf } from "./orgs";
 import { withEvents } from "./events";
 import { randomUsername, serializeInbox, type InboxRow } from "./inboxes";
 import { assignDomainPod, metadataMode, metadataSchema, moveDomainToPod, resolvePodFromMetadata, updateRowMetadata, type Metadata } from "./metadata";
+import { invalidateDomain } from "./policy";
 
 const DKIM_SELECTOR = "rm1";
 /** Inboxes created automatically on every submitted domain unless the caller says otherwise. */
@@ -509,6 +510,7 @@ export async function moveOrgToTenant(s: Services, orgId: string) {
     try {
       await s.mailer.associateIdentity(tenant, d.name);
       await s.db.exec("UPDATE domains SET ses_tenant = $2 WHERE id = $1::uuid", [d.id, tenant]);
+      invalidateDomain(s, d.id);
       moved++;
     } catch (e: any) {
       failed.push({ domain: d.name, error: String(e?.message ?? e) });

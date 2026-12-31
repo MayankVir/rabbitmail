@@ -98,7 +98,7 @@ async function main() {
   };
   await loadPlanLimits(s);
   bus.onPublish = async (evs) => {
-    for (const e of evs) await fanoutEvent(s, e.id).catch((err) => console.error("fanout", err));
+    for (const e of evs) await fanoutEvent(s, e).catch((err) => console.error("fanout", err));
   };
 
   if (blob instanceof MemoryBlob) {
