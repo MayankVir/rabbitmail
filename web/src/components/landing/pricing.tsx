@@ -3,7 +3,7 @@ import { CheckIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** Mirrors the server's plan list (server/src/lib/services.ts and domain/billing/catalog.ts). */
-const PLANS = [
+export const PLANS = [
   {
     plan: "starter",
     name: "Starter",
@@ -35,9 +35,9 @@ const PLANS = [
   },
 ];
 
-const EVERY_PLAN = ["Unlimited receiving", "REST API, webhooks and MCP server", "Threads, drafts and follow-ups", "Bounce and complaint protection"];
+export const EVERY_PLAN = ["Unlimited receiving", "REST API, webhooks and MCP server", "Threads, drafts and follow-ups", "Bounce and complaint protection"];
 
-const ADDONS = [
+export const ADDONS = [
   ["Extra sends", "+1,000 emails a month and +100 a day", "$1"],
   ["Extra domain", "One more custom domain", "$1"],
   ["Extra storage", "50 GB more stored mail", "$2"],
