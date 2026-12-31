@@ -16,7 +16,7 @@ const width = (row: number, col: number) => WIDTHS[(row * 5 + col * 3) % WIDTHS.
 // Later rows shimmer slightly later, so the shimmer runs down the page as one wave.
 const wave = (row: number, col = 0) => ({ animationDelay: `${row * 90 + col * 30}ms` });
 
-/** True while a request for new data runs and older data is still shown (SWR with keepPreviousData). */
+/** True while a request for new data runs and older data is still shown (a query with keepPreviousData). */
 export const refreshing = (r: { isLoading: boolean; data: unknown }) => r.isLoading && r.data !== undefined;
 
 /** The table's real headings over shimmering rows. Columns with an empty heading get an action button. */

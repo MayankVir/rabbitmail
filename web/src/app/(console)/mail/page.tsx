@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import useSWRInfinite from "swr/infinite";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronDownIcon, InboxIcon, Loader2Icon, MailOpenIcon, MousePointerClickIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,7 +14,7 @@ import { FilterSelect, SearchField, filterTrigger } from "@/components/filters";
 import { InboxDot, ThreadFilter, ThreadRows } from "@/components/thread-list";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ComposeDialog, ThreadView } from "@/components/mail";
-import { podParam, useAllInboxes, usePodFilter, useSession } from "@/components/session";
+import { podParam, useAllInboxes, usePodFilter, usePollInterval, useSession } from "@/components/session";
 import { enc, request, sessionScope } from "@/lib/api";
 import type { Thread } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
@@ -139,13 +139,19 @@ function MergedMail() {
 
   const f = FILTERS.find((x) => x.id === filter)!;
   const base = `/v0/threads?limit=50${picked.length ? `&inbox_ids=${picked.map(enc).join(",")}` : domain ? `&domain=${enc(domain)}` : ""}${podParam(podId)}${f.query}`;
-  const { data, size, setSize, isLoading, isValidating, mutate } = useSWRInfinite<Page>(
-    (i, prev) => (!session || !all || (prev && !prev.next_page_token) ? null : [session.baseUrl, sessionScope(session), `${base}${prev ? `&page_token=${enc(prev.next_page_token!)}` : ""}`]),
-    ([, , p]: [string, string, string]) => request<Page>(session!, p),
-    { refreshInterval: 15_000, revalidateOnFocus: false },
-  );
-  const threads = data?.flatMap((p) => p.threads) ?? [];
-  const more = data?.at(-1)?.next_page_token;
+  const poll = usePollInterval<unknown>(15_000);
+  const pages = useInfiniteQuery({
+    queryKey: [session?.baseUrl ?? "", session ? sessionScope(session) : "", base, "pages"],
+    queryFn: ({ pageParam, signal }) => request<Page>(session!, `${base}${pageParam ? `&page_token=${enc(pageParam)}` : ""}`, { signal }),
+    initialPageParam: "",
+    getNextPageParam: (last: Page) => last.next_page_token ?? undefined,
+    enabled: !!session && !!all,
+    refetchInterval: poll === false ? false : 15_000,
+  });
+  const { isLoading } = pages;
+  const mutate = () => pages.refetch();
+  const threads = pages.data?.pages.flatMap((p) => p.threads) ?? [];
+  const more = pages.hasNextPage;
 
   const pickerRows = useMemo(
     () =>
@@ -226,8 +232,8 @@ function MergedMail() {
             )}
             {more ? (
               <div className="border-t border-border/70 py-3 text-center">
-                <Button size="sm" variant="ghost" disabled={isValidating} onClick={() => setSize(size + 1)}>
-                  {isValidating ? <Loader2Icon className="animate-spin" /> : null}
+                <Button size="sm" variant="ghost" disabled={pages.isFetchingNextPage} onClick={() => pages.fetchNextPage()}>
+                  {pages.isFetchingNextPage ? <Loader2Icon className="animate-spin" /> : null}
                   Load older threads
                 </Button>
               </div>

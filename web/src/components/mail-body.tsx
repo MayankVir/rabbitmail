@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import useSWR from "swr";
+import { useQuery } from "@tanstack/react-query";
 import { DownloadIcon, FileIcon, FileTextIcon, ImageIcon, Loader2Icon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -32,14 +32,16 @@ export const attachmentPath = (inbox: string, messageId: string, attachmentId: s
  */
 export function useInlineLinks(inbox: string, messageId: string, ids: string[]) {
   const { session } = useSession();
-  const key = session && ids.length ? [session.baseUrl, sessionScope(session), "inline-links", inbox, messageId, ids.join(",")] : null;
-  return useSWR<Record<string, string>>(
-    key,
-    async () => {
+  return useQuery<Record<string, string>>({
+    queryKey: [session?.baseUrl ?? "", session ? sessionScope(session) : "", "inline-links", inbox, messageId, ids.join(",")],
+    enabled: !!session && ids.length > 0,
+    staleTime: LINK_REUSE_MS,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
       const entries = await Promise.all(
         ids.map(async (id) => {
           try {
-            const r = await request<AttachmentLink>(session!, `${attachmentPath(inbox, messageId, id)}?disposition=inline`);
+            const r = await request<AttachmentLink>(session!, `${attachmentPath(inbox, messageId, id)}?disposition=inline`, { signal });
             return [id, r.download_url] as const;
           } catch {
             return null;
@@ -48,8 +50,7 @@ export function useInlineLinks(inbox: string, messageId: string, ids: string[]) 
       );
       return Object.fromEntries(entries.filter((e): e is readonly [string, string] => !!e));
     },
-    { revalidateOnFocus: false, refreshInterval: 0, dedupingInterval: LINK_REUSE_MS },
-  );
+  });
 }
 
 /**
@@ -168,8 +169,7 @@ function AttachmentCard({
   const name = a.filename ?? (kind === "image" ? "image" : "attachment");
   // Same key as the full-screen viewer, so opening a file fetches its link once.
   const { data, error } = useApiData<AttachmentLink>(loaded && kind ? `${attachmentPath(inbox, messageId, a.attachment_id)}?disposition=inline` : null, {
-    refreshInterval: 0,
-    dedupingInterval: LINK_REUSE_MS,
+    staleTime: LINK_REUSE_MS,
   });
   const url = data?.disposition === "inline" ? data.download_url : null;
   const showPreview = loaded && !!kind && !error && !(data && !url);
@@ -250,8 +250,7 @@ function AttachmentPreview({
 }) {
   const kind = a ? previewKind(a) : null;
   const { data, error } = useApiData<AttachmentLink>(a && kind ? `${attachmentPath(inbox, messageId, a.attachment_id)}?disposition=inline` : null, {
-    refreshInterval: 0,
-    dedupingInterval: LINK_REUSE_MS,
+    staleTime: LINK_REUSE_MS,
   });
   // The API decides: anything it will not serve inline is offered as a download only.
   const url = data?.disposition === "inline" ? data.download_url : null;

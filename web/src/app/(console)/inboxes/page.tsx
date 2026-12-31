@@ -162,7 +162,7 @@ function LastSent({ i }: { i: Inbox }) {
 
 export default function InboxesPage() {
   const api = useApi();
-  const { data, mutate, isLoading } = useAllInboxes({ refreshInterval: 15_000 });
+  const { data, mutate, isLoading } = useAllInboxes({ refreshInterval: 30_000 });
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<Sort>("activity");
   const [show, setShow] = useState<Show>("all");
