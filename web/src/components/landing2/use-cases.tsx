@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { BoxesIcon, CalendarClockIcon, CheckIcon, LifeBuoyIcon, UsersIcon } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { cn } from "@/lib/utils";
+import { Sky } from "./sky";
+import { EASE } from "./motion";
 
 const CASES = [
   {
@@ -45,7 +47,7 @@ function Bubble({ who, me, children }: { who: string; me?: boolean; children: Re
       {me ? (
         <LogoMark className="size-7 rounded-full bg-air-blue" />
       ) : (
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-air-red/10 text-[11px] font-semibold text-air-red">{who.slice(0, 1)}</span>
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-ink/[0.06] text-[11px] font-semibold text-ink/70">{who.slice(0, 1)}</span>
       )}
       <div className={cn("rounded-[12px] px-3 py-2 text-[13.5px] leading-snug", me ? "rounded-tr-[4px] bg-air-blue text-white" : "rounded-tl-[4px] bg-ink/[0.05] text-ink/85")}>{children}</div>
     </div>
@@ -173,14 +175,21 @@ export function UseCases() {
               onClick={() => setActive(c.key)}
               onKeyDown={(e) => onKey(e, i)}
               className={cn(
-                "flex items-start gap-4 rounded-[20px] p-4 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-air-blue sm:p-5",
-                on ? "bg-ink text-white shadow-[0_24px_40px_-24px_rgba(13,19,33,0.7)]" : "bg-white/70 text-ink hover:bg-white",
+                "relative flex items-start gap-4 rounded-[20px] p-4 text-left transition-colors duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-air-blue sm:p-5",
+                on ? "text-white" : "bg-white/60 text-ink hover:bg-white",
               )}
             >
-              <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-[12px] transition-colors", on ? "bg-air-blue text-white" : "bg-air-blue/[0.08] text-air-blue")}>
+              {on && (
+                <motion.span
+                  layoutId="uc-active"
+                  className="absolute inset-0 rounded-[20px] bg-ink shadow-[0_24px_40px_-24px_rgba(13,19,33,0.7)]"
+                  transition={{ duration: 0.45, ease: EASE }}
+                />
+              )}
+              <span className={cn("relative flex size-10 shrink-0 items-center justify-center rounded-[12px] transition-colors duration-300", on ? "bg-white/10 text-white" : "bg-air-blue/[0.08] text-air-blue")}>
                 <c.icon className="size-5" />
               </span>
-              <span>
+              <span className="relative">
                 <span className="block font-wide text-[18px] font-medium tracking-[-0.02em]">{c.title}</span>
                 <span className={cn("mt-1 block text-[15px] leading-relaxed", on ? "text-white/65" : "text-ink/55")}>{c.text}</span>
               </span>
@@ -192,16 +201,17 @@ export function UseCases() {
         id="uc-panel"
         role="tabpanel"
         aria-labelledby={`uc-tab-${active}`}
-        className="tex-stripes relative flex min-h-[420px] items-center overflow-hidden rounded-[32px] bg-air-blue p-5 sm:p-10"
+        className="sky relative flex min-h-[420px] items-center overflow-hidden rounded-[32px] p-5 sm:p-10"
       >
+        <Sky position="70% 75%" />
         <AnimatePresence mode="wait">
           <motion.div
             key={active}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full"
+            initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
+            transition={{ duration: 0.32, ease: EASE }}
+            className="relative w-full"
           >
             <Panel k={active} />
           </motion.div>

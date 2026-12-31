@@ -152,7 +152,7 @@ export function InboxDemo({ startDelay = 0 }: { startDelay?: number }) {
               edited.current = true;
               setAgent(e.target.value);
             }}
-            className="h-10 w-36 rounded-[10px] bg-white px-3 text-[15px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-air-red"
+            className="h-10 w-36 rounded-[10px] bg-white px-3 text-[15px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-white/70"
           />
         </label>
         <label className="flex flex-col gap-1.5">
@@ -165,7 +165,7 @@ export function InboxDemo({ startDelay = 0 }: { startDelay?: number }) {
               edited.current = true;
               setDomain(e.target.value);
             }}
-            className="h-10 w-44 rounded-[10px] bg-white px-3 text-[15px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-air-red"
+            className="h-10 w-44 rounded-[10px] bg-white px-3 text-[15px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-white/70"
           />
         </label>
         <div className="flex flex-col gap-1.5">
@@ -181,11 +181,12 @@ export function InboxDemo({ startDelay = 0 }: { startDelay?: number }) {
                 aria-checked={job === k}
                 onClick={() => pickJob(k)}
                 className={cn(
-                  "h-8 rounded-[9px] px-3 text-[14px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white",
-                  job === k ? "bg-white text-ink" : "text-white/80 hover:text-white",
+                  "relative h-8 rounded-[9px] px-3 text-[14px] font-medium transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-white",
+                  job === k ? "text-ink" : "text-white/80 hover:text-white",
                 )}
               >
-                {JOBS[k].label}
+                {job === k && <motion.span layoutId="job-active" className="absolute inset-0 rounded-[9px] bg-white" transition={{ duration: 0.4, ease: [0.2, 0.7, 0.2, 1] }} />}
+                <span className="relative">{JOBS[k].label}</span>
               </button>
             ))}
           </div>
@@ -285,7 +286,7 @@ export function InboxDemo({ startDelay = 0 }: { startDelay?: number }) {
                     key={`new-${run}`}
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: "auto", opacity: 1 }}
-                    transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 0.4, ease: [0.2, 0.7, 0.2, 1] }}
                     className="overflow-hidden"
                   >
                     <div className="relative border-b border-ink/[0.06] bg-air-blue/[0.06] px-4 py-3">
@@ -337,7 +338,7 @@ export function InboxDemo({ startDelay = 0 }: { startDelay?: number }) {
                 </div>
                 <div className="min-h-0 flex-1 space-y-3 overflow-hidden px-5 py-4">
                   <div className="flex gap-3">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-air-red/10 text-[12px] font-semibold text-air-red">{initials(j.name)}</span>
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-ink/[0.06] text-[12px] font-semibold text-ink/70">{initials(j.name)}</span>
                     <div className="min-w-0 rounded-[14px] rounded-tl-[4px] bg-ink/[0.045] px-4 py-3">
                       <p className="text-[13px] font-semibold">
                         {j.name} <span className="font-normal text-ink/45">just now</span>

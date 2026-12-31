@@ -37,7 +37,7 @@ export function Nav() {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 48);
+    const onScroll = () => setScrolled(window.scrollY > 80);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -52,12 +52,14 @@ export function Nav() {
         <nav
           aria-label="Main"
           className={cn(
-            "mx-auto flex h-16 max-w-6xl items-center justify-between rounded-[18px] border px-3 transition-[background-color,box-shadow,border-color] duration-300 sm:px-4",
-            solid ? "border-ink/10 bg-white/90 shadow-[0_16px_40px_-24px_rgba(13,19,33,0.45)] backdrop-blur-xl" : "border-transparent",
+            "mx-auto flex h-16 items-center justify-between rounded-[18px] border px-3 transition-[max-width,background-color,box-shadow,border-color,backdrop-filter] duration-500 ease-[cubic-bezier(0.2,0.7,0.2,1)] sm:px-4",
+            solid
+              ? "max-w-5xl border-ink/[0.07] bg-white/85 shadow-[0_18px_40px_-26px_rgba(13,19,33,0.45)] backdrop-blur-xl"
+              : "max-w-6xl border-transparent bg-transparent shadow-none",
           )}
         >
           <Link href="/landing2" aria-label="RabbitMail home" className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-air-blue">
-            <Logo className={cn("transition-colors", solid ? "text-ink" : "text-white")} markClassName={solid ? undefined : "bg-white text-ink"} />
+            <Logo className={cn("transition-colors duration-500", solid ? "text-ink" : "text-white")} markClassName={cn("transition-colors duration-500", solid ? "bg-ink text-white" : "bg-white text-ink")} />
           </Link>
           <ul className="hidden items-center gap-0.5 lg:flex">
             {LINKS.map((l) => (
@@ -65,7 +67,7 @@ export function Nav() {
                 <a
                   href={l.href}
                   className={cn(
-                    "rounded-[10px] px-3 py-2 text-[15px] transition-colors",
+                    "rounded-[10px] px-3 py-2 text-[15px] transition-colors duration-300",
                     solid ? "text-ink/65 hover:bg-ink/5 hover:text-ink" : "text-white/80 hover:bg-white/10 hover:text-white",
                   )}
                 >
@@ -76,15 +78,15 @@ export function Nav() {
           </ul>
           <div className="hidden items-center gap-2 lg:flex">
             {ready && session ? (
-              <Link href="/overview" className={cn("rounded-[11px] px-4 py-2.5 text-[15px] font-semibold transition-transform hover:-translate-y-px", solid ? "bg-ink text-white" : "bg-white text-ink")}>
+              <Link href="/overview" className={cn("rounded-[11px] px-4 py-2.5 text-[15px] font-semibold transition-[transform,background-color,color] duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:-translate-y-px", solid ? "bg-ink text-white" : "bg-white text-ink")}>
                 Open console
               </Link>
             ) : (
               <>
-                <Link href="/login" className={cn("rounded-[11px] px-3 py-2.5 text-[15px] transition-colors", solid ? "text-ink/70 hover:text-ink" : "text-white/85 hover:text-white")}>
+                <Link href="/login" className={cn("rounded-[11px] px-3 py-2.5 text-[15px] transition-colors duration-300", solid ? "text-ink/70 hover:text-ink" : "text-white/85 hover:text-white")}>
                   Log in
                 </Link>
-                <Link href="/signup" className={cn("rounded-[11px] px-4 py-2.5 text-[15px] font-semibold transition-transform hover:-translate-y-px", solid ? "bg-ink text-white" : "bg-white text-ink")}>
+                <Link href="/signup" className={cn("rounded-[11px] px-4 py-2.5 text-[15px] font-semibold transition-[transform,background-color,color] duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:-translate-y-px", solid ? "bg-ink text-white" : "bg-white text-ink")}>
                   Start free
                 </Link>
               </>
@@ -106,7 +108,7 @@ export function Nav() {
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.28, ease: [0.2, 0.7, 0.2, 1] }}
               className="mx-auto mt-2 max-w-6xl rounded-[18px] border border-ink/10 bg-white p-2 shadow-xl lg:hidden"
             >
               {LINKS.map((l) => (

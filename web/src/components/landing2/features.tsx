@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import { BotIcon, CheckIcon, GlobeIcon, MessagesSquareIcon, ShieldCheckIcon, WebhookIcon, InboxIcon } from "lucide-react";
 import { LogoMark } from "@/components/logo";
+import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
+import { Sky } from "./sky";
+import { EASE } from "./motion";
 
 function Float({ className, children }: { className?: string; children: React.ReactNode }) {
   return <div className={cn("absolute rounded-[18px] bg-white p-4 text-ink shadow-[0_30px_60px_-28px_rgba(7,11,22,0.6)]", className)}>{children}</div>;
@@ -201,7 +204,8 @@ const FEATURES = [
     title: "An address for every agent",
     text: "Create inboxes on any domain you own, one at a time or hundreds at once. Each one sends and receives on its own address.",
     points: ["Named or random usernames", "Display names and your own metadata", "API keys scoped to a single inbox"],
-    tile: "bg-air-blue tex-stripes",
+    tile: "sky",
+    sky: "25% 70%",
     swatch: "bg-air-blue text-white",
     Art: InboxesArt,
   },
@@ -212,7 +216,7 @@ const FEATURES = [
     title: "Your domains, set up for you",
     text: "Add a domain and get every DNS record it needs. We can publish them for you and check DKIM and the receiving MX automatically.",
     points: ["SPF, DKIM and DMARC", "Verification runs on its own", "Move a domain to another pod any time"],
-    tile: "bg-white tex-dots border border-ink/10",
+    tile: "bg-[radial-gradient(120%_90%_at_20%_0%,#ffffff,#eef1f8)] border border-ink/[0.08]",
     swatch: "bg-white text-ink ring-1 ring-ink/10",
     Art: DomainsArt,
   },
@@ -223,7 +227,8 @@ const FEATURES = [
     title: "Replies land in the right thread",
     text: "Pass a thread_id to follow up. RabbitMail sets In-Reply-To and the Re: subject, and counts follow-ups before the first reply.",
     points: ["Reply and reply all", "Drafts your team can check first", "Attachments kept with the thread"],
-    tile: "bg-ink tex-dots-light",
+    tile: "bg-ink",
+    grain: true,
     swatch: "bg-ink text-white",
     Art: ThreadsArt,
   },
@@ -234,8 +239,9 @@ const FEATURES = [
     title: "Know the moment someone writes back",
     text: "Signed webhooks or a WebSocket stream for every send, reply, bounce and complaint, with your pod and metadata on each one.",
     points: ["Retries when your endpoint is down", "A signature on every payload", "Your own metadata echoed back"],
-    tile: "bg-air-red tex-stripes",
-    swatch: "bg-air-red text-white",
+    tile: "sky",
+    sky: "88% 80%",
+    swatch: "bg-[#5b78ea] text-white",
     Art: EventsArt,
   },
   {
@@ -245,7 +251,7 @@ const FEATURES = [
     title: "Autonomy, with boundaries",
     text: "Agents can send on their own. Bounces and complaints suppress an address before the next send, and limits you choose cap how much goes out.",
     points: ["Daily, monthly and per-second limits", "Roles for owners, admins and members", "Every organization kept apart from the rest"],
-    tile: "bg-paper tex-dots border border-ink/10",
+    tile: "bg-[radial-gradient(120%_90%_at_80%_0%,#ffffff,#e9ecf2)] border border-ink/[0.08]",
     swatch: "bg-paper text-ink ring-1 ring-ink/10",
     Art: GuardrailsArt,
   },
@@ -256,7 +262,8 @@ const FEATURES = [
     title: "Works inside the AI you already use",
     text: "Point Claude, ChatGPT, Cursor or any MCP client at RabbitMail. Your assistant can create inboxes, send, read replies and tidy your data.",
     points: ["The same API key as the REST API", "Send up to 100 messages in one call", "A guide written for agents"],
-    tile: "bg-night tex-dots-light",
+    tile: "bg-night bg-[radial-gradient(90%_70%_at_70%_0%,rgba(33,67,214,0.45),transparent)]",
+    grain: true,
     swatch: "bg-night text-white",
     Art: McpArt,
   },
@@ -289,14 +296,21 @@ export function Features() {
                   href={`#feature-${f.id}`}
                   aria-current={on ? "true" : undefined}
                   className={cn(
-                    "flex items-center gap-3 rounded-[14px] px-2.5 py-2 text-[15px] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-air-blue",
-                    on ? "bg-white font-medium text-ink shadow-[0_10px_24px_-16px_rgba(13,19,33,0.5)]" : "text-ink/55 hover:text-ink",
+                    "relative flex items-center gap-3 rounded-[14px] px-2.5 py-2 text-[15px] transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-air-blue",
+                    on ? "font-medium text-ink" : "text-ink/55 hover:text-ink",
                   )}
                 >
-                  <span className={cn("flex size-8 items-center justify-center rounded-[10px] transition-transform", f.swatch, on && "scale-105")}>
+                  {on && (
+                    <motion.span
+                      layoutId="feature-active"
+                      className="absolute inset-0 rounded-[14px] bg-white shadow-[0_10px_24px_-16px_rgba(13,19,33,0.5)]"
+                      transition={{ duration: 0.45, ease: EASE }}
+                    />
+                  )}
+                  <span className={cn("relative flex size-8 items-center justify-center rounded-[10px]", f.swatch)}>
                     <f.icon className="size-4" />
                   </span>
-                  {f.nav}
+                  <span className="relative">{f.nav}</span>
                 </a>
               </li>
             );
@@ -324,6 +338,8 @@ export function Features() {
               </ul>
             </div>
             <div className={cn("relative aspect-[6/5] overflow-hidden rounded-[32px]", f.tile)} aria-hidden>
+              {"sky" in f && <Sky position={f.sky} />}
+              {"grain" in f && <div className="grain-strong absolute inset-0" />}
               <f.Art />
             </div>
           </article>

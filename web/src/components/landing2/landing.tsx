@@ -11,7 +11,6 @@ import {
   LifeBuoyIcon,
   MailCheckIcon,
   MessagesSquareIcon,
-  PlusIcon,
   RepeatIcon,
   SendIcon,
   ShieldCheckIcon,
@@ -26,7 +25,8 @@ import { Nav } from "./nav";
 import { Hero } from "./hero";
 import { UseCases } from "./use-cases";
 import { Features } from "./features";
-import { Cloud, Envelope } from "./sky";
+import { Sky } from "./sky";
+import { FaqList } from "./faq";
 
 /** Air blue at 9% on white: the pale sky behind the use cases. */
 const PALE_SKY = "bg-[#ebeefb]";
@@ -67,7 +67,7 @@ function PillRow({ items, reverse }: { items: readonly (readonly [React.ElementT
         {pills.map(([Icon, label], i) => (
           <li key={i} className="flex items-center" aria-hidden={i >= items.length}>
             <span className="flex items-center gap-2.5 rounded-full border border-ink/10 bg-white py-2 pr-4 pl-2 text-[15px] whitespace-nowrap text-ink shadow-[0_8px_20px_-16px_rgba(13,19,33,0.5)]">
-              <span className={cn("flex size-7 items-center justify-center rounded-full", i % 3 === 1 ? "bg-air-red/10 text-air-red" : "bg-air-blue/10 text-air-blue")}>
+              <span className="flex size-7 items-center justify-center rounded-full bg-air-blue/[0.08] text-air-blue">
                 <Icon className="size-3.5" />
               </span>
               {label}
@@ -82,7 +82,7 @@ function PillRow({ items, reverse }: { items: readonly (readonly [React.ElementT
 
 function WhatAgentsDo() {
   return (
-    <section className="grid-paper relative pt-72 pb-24 sm:pt-80 sm:pb-28">
+    <section className="grid-paper relative z-10 -mt-12 rounded-t-[48px] pt-[336px] pb-24 sm:pt-[368px] sm:pb-28">
       <Heading center className="max-w-4xl px-5" title={<>Your agents, with an inbox<br className="hidden sm:block" /> they can actually use</>} />
       <div className="mt-12 space-y-4">
         <PillRow items={ROW_A} />
@@ -98,7 +98,8 @@ function Developers() {
   return (
     <section id="developers" className="scroll-mt-24 bg-paper px-3 py-3 sm:px-5">
       <div className="relative overflow-hidden rounded-[40px] bg-ink px-5 py-20 text-white sm:px-10 sm:py-28 lg:px-16">
-        <div className="tex-dots-light pointer-events-none absolute inset-0 opacity-60 [mask-image:linear-gradient(180deg,#000,transparent_60%)]" aria-hidden />
+        <div className="grain-strong absolute inset-0" aria-hidden />
+        <div className="pointer-events-none absolute -top-40 left-1/2 h-80 w-[70%] -translate-x-1/2 rounded-full bg-air-blue/25 blur-[120px]" aria-hidden />
         <div className="relative mx-auto max-w-6xl">
           <div className="grid items-end gap-6 lg:grid-cols-[1fr_auto]">
             <Heading invert title="Your first inbox is one request away" lead="Plain REST with JSON. Bring your own domain, pick a username, and the inbox can send and receive right away." />
@@ -150,7 +151,7 @@ function Developers() {
 
 function Postmark() {
   return (
-    <svg viewBox="0 0 220 130" className="w-[220px] -rotate-6 text-air-red" aria-hidden>
+    <svg viewBox="0 0 220 130" className="w-[220px] -rotate-6 text-ink/20" aria-hidden>
       {[34, 50, 66, 82, 98].map((y) => (
         <path key={y} d={`M0 ${y} q 12 -9 24 0 t 24 0 t 24 0 t 24 0`} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" opacity="0.85" />
       ))}
@@ -171,19 +172,17 @@ function Postmark() {
 function NoColdEmail() {
   return (
     <section className="bg-paper px-5 py-24 sm:px-8 sm:py-32">
-      <div className="airmail-border mx-auto max-w-6xl rounded-[30px] p-[10px] shadow-[0_40px_80px_-50px_rgba(13,19,33,0.55)]">
-        <div className="grid items-center gap-8 rounded-[21px] bg-white px-6 py-10 sm:px-12 sm:py-14 md:grid-cols-[1fr_auto]">
-          <div>
-            <span className="flex size-12 items-center justify-center rounded-[14px] bg-air-red/10 text-air-red">
-              <BanIcon className="size-6" />
-            </span>
-            <h2 className="mt-5 font-wide text-[clamp(1.9rem,3.6vw,2.8rem)] leading-[1.05] font-medium tracking-[-0.04em] text-ink">No cold email. Ever.</h2>
-            <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-ink/65">
-              RabbitMail is for inboxes people expect to hear from: support, onboarding, scheduling and replies to people who wrote first. We don&apos;t support or allow cold emailing or unsolicited bulk mail.
-            </p>
-          </div>
-          <Postmark />
+      <div className="mx-auto grid max-w-6xl items-center gap-10 rounded-[32px] border border-ink/[0.08] bg-white px-6 py-12 shadow-[0_40px_80px_-60px_rgba(13,19,33,0.55)] sm:px-12 sm:py-16 md:grid-cols-[1fr_auto]">
+        <div>
+          <span className="flex size-11 items-center justify-center rounded-[13px] bg-ink text-white">
+            <BanIcon className="size-5" />
+          </span>
+          <h2 className="mt-6 font-wide text-[clamp(1.9rem,3.6vw,2.8rem)] leading-[1.05] font-medium tracking-[-0.04em] text-ink">No cold email. Ever.</h2>
+          <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-ink/60">
+            RabbitMail is for inboxes people expect to hear from: support, onboarding, scheduling and replies to people who wrote first. We don&apos;t support or allow cold emailing or unsolicited bulk mail.
+          </p>
         </div>
+        <Postmark />
       </div>
     </section>
   );
@@ -255,7 +254,7 @@ export function Pricing2() {
             </ul>
           </div>
           <div className="sky relative flex flex-col justify-between overflow-hidden rounded-[26px] p-6 text-white">
-            <Cloud shape="small" className="-right-10 -bottom-8 w-[200px]" />
+            <Sky position="80% 70%" shade="linear-gradient(120deg, rgba(7,11,22,0.45), rgba(7,11,22,0) 70%)" />
             <div className="relative">
               <p className="font-wide text-[18px] font-medium">Enterprise</p>
               <p className="mt-2 max-w-sm text-[15px] leading-relaxed text-white/75">Your own volume, a dedicated sending IP, higher sending rates and priority support. Priced for how you use it.</p>
@@ -276,7 +275,7 @@ export function Pricing2() {
 
 /* ---------------- FAQ ---------------- */
 
-const FAQ = [
+const FAQ: [string, string][] = [
   ["Do I need my own domain?", "Yes. Every inbox lives on a domain you own, so replies come back to you and the reputation is yours. Add the domain and we give you every DNS record. We can publish them for you and verify them automatically."],
   ["How do replies reach my agent?", "Each reply is stored in its thread and sent to your webhook as message.received, with the thread, the sender and your metadata. You can also listen on a WebSocket or read threads with the API."],
   ["Can I send follow-ups in the same thread?", "Yes. Pass the thread_id when you send. RabbitMail sets In-Reply-To and the Re: subject, and counts follow-ups before the first reply."],
@@ -302,19 +301,7 @@ function Faq() {
             </>
           }
         />
-        <div className="divide-y divide-ink/10 rounded-[26px] border border-ink/10 bg-white px-6">
-          {FAQ.map(([q, a]) => (
-            <details key={q} className="group py-5 [&_summary::-webkit-details-marker]:hidden">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-6 rounded-md text-[17px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-air-blue">
-                {q}
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-ink/[0.05] transition-colors group-open:bg-air-blue group-open:text-white">
-                  <PlusIcon className="size-4 transition-transform duration-300 group-open:rotate-45" />
-                </span>
-              </summary>
-              <p className="mt-3 max-w-2xl pr-10 text-[15px] leading-relaxed text-ink/60">{a}</p>
-            </details>
-          ))}
-        </div>
+        <FaqList items={FAQ} />
       </div>
     </section>
   );
@@ -326,13 +313,7 @@ function FinalCta() {
   return (
     <section className="bg-paper px-3 pb-3 sm:px-5">
       <div className="sky relative overflow-hidden rounded-[40px] px-6 py-24 text-center sm:py-32">
-        <div className="pointer-events-none absolute inset-0" aria-hidden>
-          <Cloud shape="tall" className="-bottom-16 -left-20 w-[420px]" />
-          <Cloud shape="wide" tone="mist" className="-right-24 -bottom-20 w-[460px]" />
-          <Cloud shape="small" className="top-10 right-[12%] hidden w-[150px] md:block" />
-          <Envelope className="absolute top-[18%] left-[12%] hidden w-16 -rotate-12 md:block" />
-          <Envelope className="absolute right-[22%] bottom-[30%] hidden w-12 rotate-[14deg] md:block" />
-        </div>
+        <Sky position="50% 78%" shade="linear-gradient(180deg, rgba(7,11,22,0.45) 0%, rgba(7,11,22,0.1) 55%, rgba(7,11,22,0) 100%)" />
         <div className="relative">
           <h2 className="mx-auto max-w-3xl font-wide text-[clamp(2.4rem,6vw,4.4rem)] leading-[1.02] font-medium tracking-[-0.05em] text-white">Your agents are ready to write back</h2>
           <p className="mx-auto mt-6 max-w-lg text-[17px] text-white/80">Verify a domain and give your first agent its own inbox in a few minutes.</p>
@@ -395,7 +376,7 @@ export function Landing2() {
       <main>
         <Hero />
         <WhatAgentsDo />
-        <section id="use-cases" className={cn("relative scroll-mt-20 rounded-t-[48px] px-5 py-24 sm:px-8 sm:py-32", PALE_SKY)}>
+        <section id="use-cases" className={cn("relative z-[11] -mt-12 scroll-mt-20 rounded-t-[48px] px-5 py-24 sm:px-8 sm:py-32", PALE_SKY)}>
           <div className="mx-auto max-w-6xl">
             <Heading title="One inbox per agent, whatever the job" lead="Pick a job and see what the inbox looks like. The same API runs all of them." />
             <div className="mt-12">
@@ -403,7 +384,7 @@ export function Landing2() {
             </div>
           </div>
         </section>
-        <section id="features" className="grid-paper relative -mt-12 scroll-mt-20 rounded-t-[48px] px-5 py-24 sm:px-8 sm:py-32">
+        <section id="features" className="grid-paper relative z-[12] -mt-12 scroll-mt-20 rounded-t-[48px] px-5 py-24 sm:px-8 sm:py-32">
           <div className="mx-auto max-w-6xl">
             <Heading title="Everything an inbox needs, in one API" lead="Inboxes, domains, threads and events, with guardrails that keep your domains healthy while agents work on their own." />
             <div className="mt-16">
