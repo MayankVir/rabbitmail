@@ -128,7 +128,7 @@ export function Nav() {
             })}
           </ul>
 
-          <Link href="/landing2" aria-label="RabbitMail home" className="justify-self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-air-blue lg:justify-self-center">
+          <Link href="/" aria-label="RabbitMail home" className="justify-self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-air-blue lg:justify-self-center">
             <Logo className={cn("transition-colors duration-300", solid ? "text-ink" : "text-white")} markClassName={cn("transition-colors duration-300", solid ? "bg-ink text-white" : "bg-white text-ink")} />
           </Link>
 

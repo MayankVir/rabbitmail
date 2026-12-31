@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Landing } from "@/components/landing/landing";
+import { Landing2 } from "@/components/landing2/landing";
 
 export const metadata: Metadata = {
   title: "RabbitMail: inboxes for AI agents",
@@ -15,5 +15,5 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-  return <Landing />;
+  return <Landing2 />;
 }

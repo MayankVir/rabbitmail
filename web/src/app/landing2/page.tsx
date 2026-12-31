@@ -1,14 +1,6 @@
-import type { Metadata } from "next";
-import { Landing2 } from "@/components/landing2/landing";
+import { permanentRedirect } from "next/navigation";
 
-// A redesign preview: kept out of search results until it replaces the home page.
-export const metadata: Metadata = {
-  title: "RabbitMail: inboxes for AI agents",
-  description:
-    "Agentic inboxes on your own domains. Each AI agent gets its own address, threads and replies as webhooks. REST API and MCP server.",
-  robots: { index: false, follow: true },
-};
-
+// The redesign preview became the home page; old links to /landing2 land there.
 export default function Landing2Page() {
-  return <Landing2 />;
+  permanentRedirect("/");
 }
