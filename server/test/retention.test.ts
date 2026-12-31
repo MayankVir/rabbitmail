@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { harness, type Harness } from "./helpers";
+import { ADMIN, harness, type Harness } from "./helpers";
 import { RETENTION, runRetention } from "../src/domain/retention";
 import { createSender } from "../src/domain/sendQueue";
 
@@ -128,6 +128,9 @@ describe("repair of events the first version over-trimmed", () => {
     expect(after["message.received"].thread).toEqual(original["message.received"].thread);
     expect(after["message.sent"].thread).toBeUndefined();
     expect(await runRetention(h.s, RETENTION)).toMatchObject({ events_repaired: 0 });
+    const status = await h.call("GET", "/admin/retention", { headers: { authorization: `Bearer ${ADMIN}` } });
+    expect(status.status).toBe(200);
+    expect(status.body).toMatchObject({ over_trimmed_events_left: 0, state: { events_repair_v1: { value: "done" }, last_run: { value: { events_repaired: 0 } } } });
   });
 });
 

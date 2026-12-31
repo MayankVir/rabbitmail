@@ -78,11 +78,7 @@ async function trimEventPayloads(s: Services, cutoff: Date, opts = RETENTION): P
     const last = rows.length ? new Date(rows[rows.length - 1].created_at) : cutoff;
     from = rows.length < opts.batch ? cutoff : last.getTime() > from.getTime() ? last : new Date(from.getTime() + 1);
   }
-  await s.db.exec(
-    `INSERT INTO maintenance_state (key, value, updated_at) VALUES ($1, $2, now())
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [TRIM_KEY, from.toISOString()],
-  );
+  await setState(s, TRIM_KEY, from.toISOString());
   return total;
 }
 
@@ -145,11 +141,7 @@ async function repairOverTrimmed(s: Services, opts = RETENTION): Promise<number>
     }
     if (rows.length < batch) done = true;
   }
-  await s.db.exec(
-    `INSERT INTO maintenance_state (key, value, updated_at) VALUES ($1, $2, now())
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [REPAIR_KEY, done ? "done" : from.toISOString()],
-  );
+  await setState(s, REPAIR_KEY, done ? "done" : from.toISOString());
   return total;
 }
 
@@ -175,5 +167,25 @@ export async function runRetention(s: Services, opts = RETENTION): Promise<Reten
     events_trimmed: await trimEventPayloads(s, new Date(now - opts.eventPayloadDays * DAY_MS), opts),
   };
   if (Object.values(result).some((n) => n > 0)) s.log("info", "retention", { ...result });
+  await setState(s, "last_run", JSON.stringify({ at: new Date(now).toISOString(), ...result }));
   return result;
+}
+
+async function setState(s: Services, key: string, value: string) {
+  await s.db.exec(
+    `INSERT INTO maintenance_state (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [key, value],
+  );
+}
+
+/** For GET /admin/retention: the rules, the last run, progress markers and what is left to repair. */
+export async function retentionStatus(s: Services) {
+  const rows = await s.db.query<{ key: string; value: string; updated_at: string }>("SELECT key, value, updated_at FROM maintenance_state ORDER BY key");
+  const state = Object.fromEntries(rows.map((r) => [r.key, { value: r.key === "last_run" ? JSON.parse(r.value) : r.value, updated_at: r.updated_at }]));
+  const through = rows.find((r) => r.key === TRIM_KEY)?.value;
+  const left = through
+    ? await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM events WHERE created_at < $1::timestamptz AND payload ? 'trimmed'", [new Date(through)])
+    : null;
+  return { rules: RETENTION, state, over_trimmed_events_left: left?.n ?? 0 };
 }

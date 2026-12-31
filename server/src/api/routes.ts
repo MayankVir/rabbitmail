@@ -45,6 +45,7 @@ import { createDraft, deleteDraft, getDraft, listDrafts, sendDraft, updateDraft 
 import { createWebhook, deleteWebhook, getWebhook, listDeliveries, listWebhooks, updateWebhook } from "../domain/webhooks";
 import { createEntry, deleteEntry, deleteSuppression, listEntries, listSuppressions } from "../domain/lists";
 import { listDeadLetters, replayDeadLetters, sendQueueStats } from "../domain/sendQueue";
+import { retentionStatus } from "../domain/retention";
 import { listActivity, queryEvents, queryRates, querySummary, queryUsage, resolveScope } from "../domain/metrics";
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
@@ -256,6 +257,7 @@ export function buildRouter(): Router {
   r.admin("PATCH", "/admin/limits", async (c) => updateLimits(c.s, c.json));
   // What the database connections are doing: slow statements, pool use, running queries. See lib/dbstats.ts.
   r.admin("GET", "/admin/send-queue", async (c) => sendQueueStats(c.s));
+  r.admin("GET", "/admin/retention", async (c) => retentionStatus(c.s));
   r.admin("GET", "/admin/send-dead-letters", async (c) =>
     listDeadLetters(c.s, {
       org_id: c.query.org_id,
