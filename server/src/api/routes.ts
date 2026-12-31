@@ -47,6 +47,7 @@ import { createWebhook, deleteWebhook, getWebhook, listDeliveries, listWebhooks,
 import { createEntry, deleteEntry, deleteSuppression, listEntries, listSuppressions } from "../domain/lists";
 import { listDeadLetters, replayDeadLetters, sendQueueStats } from "../domain/sendQueue";
 import { retentionStatus } from "../domain/retention";
+import { importRawMessage } from "../inbound/importRaw";
 import { listActivity, queryEvents, queryRates, querySummary, queryUsage, resolveScope } from "../domain/metrics";
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
@@ -238,6 +239,15 @@ export function buildRouter(): Router {
   });
   r.admin("POST", "/admin/organizations/:org/ses-tenant", async (c) => moveOrgToTenant(c.s, c.params.org));
   r.admin("GET", "/admin/users", async (c) => adminListUsers(c.s));
+  // Copies one raw email (an .eml exported from another provider) into an existing inbox with its
+  // original date. No events fire and nothing is marked unread; a Message-ID already in the inbox is skipped.
+  r.admin("POST", "/admin/import-raw", async (c) => {
+    const b = (c.json ?? {}) as any;
+    if (typeof b.inbox !== "string" || typeof b.raw_base64 !== "string") throw badRequest("inbox and raw_base64 are required");
+    const folder = b.folder ?? "inbox";
+    if (!["inbox", "sent", "spam"].includes(folder)) throw badRequest("folder must be inbox, sent or spam");
+    return importRawMessage(c.s, { inbox: b.inbox, folder, raw: Buffer.from(b.raw_base64, "base64") });
+  });
   r.admin("POST", "/admin/users", async (c) => adminCreateUser(c.s, c.json));
   r.admin("POST", "/admin/domains/:id/unsuspend", async (c) => {
     if (!(await unsuspendDomain(c.s, c.params.id))) throw notFound("Domain");
