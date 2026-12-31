@@ -1,11 +1,11 @@
 import type { Services } from "../lib/services";
 import { type Auth, assertCanSend, scopeFilter } from "./auth";
-import { ApiError, badRequest, notFound, unprocessable } from "../lib/errors";
+import { ApiError, badRequest, isDbUnavailableError, notFound, unprocessable } from "../lib/errors";
 import { decodeCursor, encodeCursor, isUuid, uuid } from "../lib/ids";
 import { canonicalRecipient, domainOf, formatMailbox, parseMailbox, toList, uniqueAddresses } from "../lib/addresses";
 import { addressList, labelList, parse, z } from "../lib/validate";
 import { findInbox, type InboxRow } from "./inboxes";
-import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, type OutgoingAttachment } from "./mime";
+import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, SEARCH_TEXT_CHARS, type OutgoingAttachment } from "./mime";
 import { checkSendPolicy, countSend } from "./policy";
 import { admitSend } from "../lib/admission";
 import { enqueueSend, priorityFor, sendNow, wakeSender, type Envelope } from "./sendQueue";
@@ -656,8 +656,8 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
   // One transaction: the thread (new, or one more message), the message as 'queued', and its queue
   // row. Until the sender gets it out, the message's Message-ID is the one we generated; SES assigns
   // its own when it accepts the message, and both are kept (rfc_message_id / alt_message_id).
-  try {
-    await s.db.tx(async (db) => {
+  const save = () =>
+    s.db.tx(async (db) => {
       if (isNewThread) {
         await db.exec(
           `INSERT INTO threads (id, org_id, pod_id, inbox_id, subject, preview, senders, recipients, labels, message_count,
@@ -700,7 +700,7 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
         [
           id, inbox.org_id, podId, inbox.id, threadId, messageId, inbox.address, out.to, out.cc, out.bcc,
           out.replyTo, out.subject, preview, labels, parent?.rfc_message_id ?? null, references, raw.length, `${prefix}/raw.eml`,
-          `${prefix}/body.json`, attRows.length > 0, out.trackOpens, `${out.subject} ${text}`.slice(0, 100_000), now, meta,
+          `${prefix}/body.json`, attRows.length > 0, out.trackOpens, `${out.subject} ${text}`.slice(0, SEARCH_TEXT_CHARS), now, meta,
           derived.campaign_id, derived.lead_email,
         ],
       );
@@ -713,6 +713,8 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
       }
       await enqueueSend(s, db, { messageId: id, orgId: inbox.org_id, priority, envelope });
     });
+  try {
+    await saveWithRetry(save);
   } catch (e) {
     // Nothing was saved and nothing was sent: remove the stored files and let the error answer.
     await s.blob.delete(blobKeys).catch(() => undefined);
@@ -729,6 +731,25 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
   }
   wakeSender();
   return { ...result, rfc_message_id: null, status: "queued" as const };
+}
+
+/**
+ * Save an accepted send, riding out a short database blip (a dropped connection, a failover): up to
+ * three tries within about 15 seconds. A try whose commit landed but whose answer was lost shows
+ * up as a duplicate id on the next one, which means it is saved.
+ */
+async function saveWithRetry(save: () => Promise<unknown>) {
+  const started = Date.now();
+  for (let i = 0; ; i++) {
+    try {
+      await save();
+      return;
+    } catch (e) {
+      if (i > 0 && /duplicate key value violates unique constraint "(messages|threads)_pkey"/.test(String((e as Error)?.message))) return;
+      if (i >= 2 || !isDbUnavailableError(e) || Date.now() - started > 15_000) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+    }
+  }
 }
 
 function sortedUnique(xs: string[]) {

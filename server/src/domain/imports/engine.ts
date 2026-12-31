@@ -21,7 +21,7 @@ import { open } from "../../lib/secretBox";
 import type { Auth } from "../auth";
 import { authForOrg } from "../internalAuth";
 import { planOf } from "../orgs";
-import { htmlToText, makePreview } from "../mime";
+import { htmlToText, makePreview, SEARCH_TEXT_CHARS } from "../mime";
 import { upsertPod } from "../metadata";
 import { createDomain } from "../domains";
 import { createWebhook } from "../webhooks";
@@ -912,7 +912,7 @@ async function importMessage(
         id, imp.org_id, pod, inbox.id, threadId, outbound ? "outbound" : "inbound", rfcId, fromAddr ?? "unknown@invalid", to, cc, bcc,
         replyTo, subject, m.preview ?? makePreview(text), sorted, inReplyTo, refs, p ? headerMap(p) : (full?.headers ?? {}), size,
         raw ? `${prefix}/raw.eml` : null, `${prefix}/body.json`, atts.length > 0, outbound ? "sent" : "received", outbound ? delivery : null,
-        `${subject ?? ""} ${fromAddr ?? ""} ${text}`.slice(0, 100_000), when, meta, lead,
+        `${subject ?? ""} ${fromAddr ?? ""} ${text}`.slice(0, SEARCH_TEXT_CHARS), when, meta, lead,
       ],
     );
     if (!inserted) return false;

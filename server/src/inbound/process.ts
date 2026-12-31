@@ -16,7 +16,7 @@ import { uuid } from "../lib/ids";
 import { withEvents } from "../domain/events";
 import { listEntriesFor, rejectedByLists } from "../domain/policy";
 import type { InboxRow } from "../domain/inboxes";
-import { htmlToText, makePreview } from "../domain/mime";
+import { htmlToText, makePreview, SEARCH_TEXT_CHARS } from "../domain/mime";
 import { MSG_COLS, serializeMessage, type MessageBody, type MessageRow } from "../domain/messages";
 import { serializeThread } from "../domain/threads";
 import { extractReplyHtml, extractReplyText } from "./replyExtract";
@@ -180,7 +180,7 @@ export async function processInbound(s: Services, env: InboundEnvelope) {
         [
           id, inbox.org_id, podId, inbox.id, threadId, rfcId, env.sesMessageId, from, addresses(p.to), addresses(p.cc),
           addresses(p.replyTo), p.subject ?? null, makePreview(body.extracted_text), labels, p.inReplyTo ?? null, refs, headerMap(p),
-          raw.length, env.rawKey, bodyKey, atts.length > 0, authResults, `${p.subject ?? ""} ${from} ${text}`.slice(0, 100_000),
+          raw.length, env.rawKey, bodyKey, atts.length > 0, authResults, `${p.subject ?? ""} ${from} ${text}`.slice(0, SEARCH_TEXT_CHARS),
           p.date ?? now, now, tmeta?.metadata ?? {}, tmeta?.campaign_id ?? null, tmeta?.lead_email ?? from.toLowerCase(),
         ],
       );

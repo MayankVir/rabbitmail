@@ -6,10 +6,12 @@
  * limits, suspension checks and idempotency behave exactly as they do over REST.
  */
 import type { Router, Ctx } from "./router";
-import { ApiError } from "../lib/errors";
+import { ApiError, isDbUnavailableError, serviceUnavailable } from "../lib/errors";
 
 const SERVER_INFO = { name: "rabbitmail", version: "0.1.0" };
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/** Tool calls of one JSON-RPC batch that run at the same time. */
+const BATCH_CONCURRENCY = 8;
 
 type Json = Record<string, unknown>;
 
@@ -673,8 +675,16 @@ async function handleMessage(router: Router, c: Ctx, m: RpcMessage): Promise<unk
           content: [{ type: "text", text: r.body === undefined ? "OK" : JSON.stringify(r.body, null, 2) }],
         });
       } catch (e) {
-        if (!(e instanceof ApiError)) throw e;
-        return rpcResult(m.id, { isError: true, content: [{ type: "text", text: JSON.stringify(e.toJSON(), null, 2) }] });
+        // A database blip answers this one tool call with a retryable error, not the whole request with a 503.
+        const err = e instanceof ApiError ? e : isDbUnavailableError(e) ? serviceUnavailable() : null;
+        if (!err) throw e;
+        const body: Json = err.toJSON() as Json;
+        // Busy or rate limited: nothing was saved or sent, so the same call (same idempotency_key) is safe to repeat.
+        if (err.status === 429 || err.status === 503) {
+          body.retryable = true;
+          body.retry_after_sec = (err.extra?.retry_after_sec as number | undefined) ?? (err.status === 503 ? 5 : 2);
+        }
+        return rpcResult(m.id, { isError: true, content: [{ type: "text", text: JSON.stringify(body, null, 2) }] });
       }
     }
     default:
@@ -691,8 +701,20 @@ export function mcpHandler(getRouter: () => Router) {
     }
     const router = getRouter();
     if (Array.isArray(body)) {
-      const out = (await Promise.all(body.map((m) => handleMessage(router, c, m as RpcMessage)))).filter((x) => x !== null);
-      return out.length ? { status: 200, body: out } : { status: 202, body: undefined };
+      // A batch (e.g. hundreds of send_message calls) runs a few at a time, in order: the same total
+      // time as all at once, without hundreds of sends holding memory and waiting for a slot.
+      const out: unknown[] = new Array(body.length);
+      let next = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(BATCH_CONCURRENCY, body.length) }, async () => {
+          while (next < body.length) {
+            const i = next++;
+            out[i] = await handleMessage(router, c, body[i] as RpcMessage);
+          }
+        }),
+      );
+      const answers = out.filter((x) => x !== null && x !== undefined);
+      return answers.length ? { status: 200, body: answers } : { status: 202, body: undefined };
     }
     const out = await handleMessage(router, c, body as RpcMessage);
     return out === null ? { status: 202, body: undefined } : { status: 200, body: out };

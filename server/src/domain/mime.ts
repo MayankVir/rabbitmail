@@ -112,3 +112,10 @@ export function htmlToText(html: string): string {
 export function makePreview(text: string | undefined | null, max = 200): string {
   return (text ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
+
+/**
+ * Characters of a message (subject, sender, text) put into its full-text search vector. Enough for
+ * any real message and its quoted replies; a cap keeps one huge email from bloating the messages
+ * table and its search index.
+ */
+export const SEARCH_TEXT_CHARS = 20_000;

@@ -27,6 +27,7 @@ import { ensureSharedDomain, checkPendingDomains } from "../domain/domains";
 import { sweepUnpublished } from "../domain/events";
 import { sendDueDrafts } from "../domain/drafts";
 import { snapshotUsage } from "../domain/metrics";
+import { runRetention } from "../domain/retention";
 import { loadPlanLimits } from "../domain/limits";
 import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
 import { runImports } from "../domain/imports";
@@ -196,6 +197,10 @@ async function main() {
     );
     // Usage is stored per hour, so every 30 minutes is plenty.
     setInterval(() => runExclusive("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 30 * 60_000);
+    // Old idempotency keys, dead letters, webhook delivery records and event payloads. See domain/retention.ts.
+    const retention = () => runExclusive("retention", () => runRetention(s)).catch((e) => console.error("retention", e));
+    setTimeout(retention, 5 * 60_000);
+    setInterval(retention, 60 * 60_000);
     // Indexes the busy queries need, built in the background without blocking writes. See lib/indexes.ts.
     void runExclusive("ensureIndexes", () => ensureIndexes(s)).catch((e) => console.error("indexes", e));
     // Imports run in their own loop: a step can take most of a minute and must not hold up the rest.

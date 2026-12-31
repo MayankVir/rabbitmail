@@ -181,4 +181,29 @@ describe("send queue", () => {
     expect((await message(id)).status).toBe("failed");
     expect((await h.call("GET", "/admin/send-dead-letters", { headers: admin })).body.dead_letters[0]).toMatchObject({ error_code: "account_suspended", attempts: 1 });
   });
+
+  it("rides out a database blip while accepting a send: saved exactly once, whether or not the first commit landed", async () => {
+    const { key, inbox } = await orgWithInbox();
+    h.autoSend = false;
+    const orig = h.s.db.tx.bind(h.s.db);
+    const lost = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+    for (const commitLands of [false, true]) {
+      let failed = false;
+      h.s.db.tx = (async (fn: any) => {
+        if (failed) return orig(fn);
+        failed = true;
+        if (commitLands) await orig(fn); // committed, but the answer never came back
+        throw lost();
+      }) as typeof h.s.db.tx;
+      try {
+        const r = await send(key, inbox, `blip${commitLands}@lead.test`);
+        expect(r.status).toBe(202);
+        const rows = await h.s.db.query<any>("SELECT m.id, q.message_id AS queued FROM messages m LEFT JOIN send_queue q ON q.message_id = m.id WHERE $1 = ANY(m.to_addrs)", [`blip${commitLands}@lead.test`]);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ id: r.body.message_id, queued: r.body.message_id });
+      } finally {
+        h.s.db.tx = orig;
+      }
+    }
+  });
 });

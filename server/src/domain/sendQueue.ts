@@ -63,6 +63,9 @@ interface QueueRow {
   envelope: Envelope;
   attempts: number;
   errors: { at: string; code: string; message: string }[];
+  /** From the message, read in the same statement that claims the row. */
+  ses_message_id: string | null;
+  current_rfc: string;
 }
 
 /* ------------------------------------------------------------------ enqueue */
@@ -98,7 +101,7 @@ export async function queuedRecipients(s: Services, orgId: string) {
 
 /* ---------------------------------------------------------- one attempt */
 
-type Outcome = { outcome: "sent"; rfcMessageId: string } | { outcome: "retry"; error: Failure } | { outcome: "failed"; error: Failure } | { outcome: "gone" };
+type Outcome = { outcome: "sent"; rfcMessageId: string } | { outcome: "retry"; error: Failure } | { outcome: "failed"; error: Failure };
 
 interface Failure {
   code: string;
@@ -153,15 +156,10 @@ export async function sendingTenant(s: Services, inbox: { org_id: string; domain
 async function attempt(s: Services, row: QueueRow): Promise<Outcome> {
   const env = row.envelope;
   try {
-    const m = await s.db.one<{ status: string; ses_message_id: string | null; rfc_message_id: string }>(
-      "SELECT status, ses_message_id, rfc_message_id FROM messages WHERE id = $1::uuid",
-      [row.message_id],
-    );
-    if (!m) return { outcome: "gone" }; // deleted while queued (its queue row went with it)
-    if (m.ses_message_id) {
+    if (row.ses_message_id) {
       // An earlier sender got it out and stopped before tidying up.
       await s.db.exec("DELETE FROM send_queue WHERE message_id = $1::uuid", [row.message_id]);
-      return { outcome: "sent", rfcMessageId: m.rfc_message_id };
+      return { outcome: "sent", rfcMessageId: row.current_rfc };
     }
 
     // Suspensions that came after the message was accepted stop it here.
@@ -201,21 +199,19 @@ async function attempt(s: Services, row: QueueRow): Promise<Outcome> {
   }
 }
 
-async function messageRow(db: Db, id: string) {
-  return db.one<MessageRow>(`SELECT ${MSG_COLS} FROM messages m JOIN inboxes i ON i.id = m.inbox_id WHERE m.id = $1::uuid`, [id]);
-}
 
 async function recordSent(s: Services, row: QueueRow, sesMessageId: string, rfcMessageId: string) {
   const now = s.now();
   const env = row.envelope;
   const write = () =>
     withEvents(s, async (db, emit) => {
-      await db.exec(
-        "UPDATE messages SET status = 'sent', ses_message_id = $2, rfc_message_id = $3, sent_at = $4::timestamptz WHERE id = $1::uuid",
+      // One statement updates the message and returns it (with its inbox address) for the event.
+      const m = await db.one<MessageRow>(
+        `UPDATE messages m SET status = 'sent', ses_message_id = $2, rfc_message_id = $3, sent_at = $4::timestamptz
+           FROM inboxes i WHERE i.id = m.inbox_id AND m.id = $1::uuid RETURNING ${MSG_COLS}`,
         [row.message_id, sesMessageId, rfcMessageId, now],
       );
       await db.exec("DELETE FROM send_queue WHERE message_id = $1::uuid", [row.message_id]);
-      const m = await messageRow(db, row.message_id);
       if (!m) return;
       const recipients = uniqueAddresses([...env.to, ...env.cc, ...env.bcc]);
       await emit({
@@ -265,8 +261,10 @@ async function recordFailure(s: Services, row: QueueRow, f: Failure): Promise<Ou
       [row.message_id, row.org_id, row.priority, json(row.envelope), row.attempts, f.code, f.message, json([...(row.errors ?? []), entry]), now],
     );
     await db.exec("DELETE FROM send_queue WHERE message_id = $1::uuid", [row.message_id]);
-    await db.exec("UPDATE messages SET status = 'failed' WHERE id = $1::uuid", [row.message_id]);
-    const m = await messageRow(db, row.message_id);
+    const m = await db.one<MessageRow>(
+      `UPDATE messages m SET status = 'failed' FROM inboxes i WHERE i.id = m.inbox_id AND m.id = $1::uuid RETURNING ${MSG_COLS}`,
+      [row.message_id],
+    );
     if (!m) return;
     await emit({
       org_id: m.org_id,
@@ -287,16 +285,19 @@ async function recordFailure(s: Services, row: QueueRow, f: Failure): Promise<Ou
 
 /* ------------------------------------------------------------- claiming */
 
-const CLAIM_RETURNING = "RETURNING message_id, org_id, priority, envelope, attempts, errors";
-
-/** Claim rows by id; a row another sender holds (or already finished) is skipped. */
+/**
+ * Claim rows by id; a row another sender holds (or already finished) is skipped. The same statement
+ * reads whether the message already has an SES id, so a send needs no extra lookup.
+ */
 async function claim(s: Services, ids: string[]): Promise<QueueRow[]> {
   if (!ids.length) return [];
   const now = s.now();
   return s.db.query<QueueRow>(
-    `UPDATE send_queue SET locked_until = $2::timestamptz, attempts = attempts + 1
-      WHERE message_id = ANY($1::uuid[]) AND next_attempt_at <= $3::timestamptz AND (locked_until IS NULL OR locked_until <= $3::timestamptz)
-      ${CLAIM_RETURNING}`,
+    `UPDATE send_queue q SET locked_until = $2::timestamptz, attempts = q.attempts + 1
+       FROM messages m
+      WHERE q.message_id = ANY($1::uuid[]) AND m.id = q.message_id
+        AND q.next_attempt_at <= $3::timestamptz AND (q.locked_until IS NULL OR q.locked_until <= $3::timestamptz)
+      RETURNING q.message_id, q.org_id, q.priority, q.envelope, q.attempts, q.errors, m.ses_message_id, m.rfc_message_id AS current_rfc`,
     [ids, new Date(now.getTime() + LEASE_MS), now],
   );
 }
@@ -352,9 +353,9 @@ class Bucket {
     this.available();
     this.tokens -= n;
   }
-  /** Milliseconds until one token is available. */
-  waitMs() {
-    const missing = 1 - this.available();
+  /** Milliseconds until `n` tokens are available (at most a full bucket). */
+  waitMs(n = 1) {
+    const missing = Math.min(n, this.rate) - this.available();
     return missing <= 0 ? 0 : Math.ceil((missing / this.rate) * 1000);
   }
 }
@@ -372,6 +373,7 @@ export interface Sender {
   tick(): Promise<number>;
   /** Wait for the sends in progress to finish. */
   settle(): Promise<void>;
+  /** After a busy round: how long until the next one can send a useful batch. */
   waitMs(): number;
 }
 
@@ -396,7 +398,7 @@ export function createSender(s: Services, opts: { rate?: number; maxConcurrent?:
       stats.last_tick_at = new Date().toISOString();
       const room = maxConcurrent - inflight.size;
       if (room <= 0 || global.available() < 1) return 0;
-      const candidates = await dueCandidates(s, Math.min(200, room * 5));
+      const candidates = await dueCandidates(s, Math.min(200, Math.max(20, room * 2)));
       const picked: { message_id: string; org_id: string; n: number }[] = [];
       let takenGlobal = 0;
       const takenOrg = new Map<string, number>();
@@ -430,15 +432,20 @@ export function createSender(s: Services, opts: { rate?: number; maxConcurrent?:
     async settle() {
       await Promise.allSettled([...inflight]);
     },
-    waitMs: () => global.waitMs(),
+    // Wait for a batch (up to 10 sends) rather than one token at a time: far fewer scheduling queries
+    // under a backlog, the same throughput.
+    waitMs: () => Math.min(1000, Math.max(100, global.waitMs(Math.min(global.rate, 10)))),
   };
 }
 
 /**
- * The sending loop for a long-running process. Polls every 250 ms when idle (an indexed look at an
+ * The sending loop for a long-running process. Polls once a second when idle (an indexed look at an
  * empty table), and is woken at once by sends queued in this process. stop() lets the sends in
  * progress finish.
  */
+/** How often an idle sender looks for due rows (rows queued by another process wait at most this long). */
+const IDLE_POLL_MS = Number(process.env.RM_SEND_POLL_MS ?? 1000);
+
 export function startSender(s: Services, opts: { rate?: number } = {}) {
   const sender = createSender(s, opts);
   let stopping = false;
@@ -455,8 +462,7 @@ export function startSender(s: Services, opts: { rate?: number } = {}) {
     while (!stopping) {
       try {
         const n = await sender.tick();
-        if (n === 0) await nap(Math.max(sender.waitMs(), 250));
-        else if (sender.waitMs() > 0) await new Promise((r) => setTimeout(r, sender.waitMs()));
+        await nap(n === 0 ? IDLE_POLL_MS : sender.waitMs());
       } catch (e) {
         s.log("error", "send queue tick failed", { error: String((e as Error)?.message ?? e) });
         await nap(1000);

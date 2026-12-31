@@ -81,6 +81,17 @@ export const INDEXES: { name: string; on: string; why: string }[] = [
     on: "list_entries (org_id, direction) INCLUDE (pod_id, inbox_id, list_type, entry)",
     why: "the list check on each send and receive read the whole list_entries table",
   },
+  // Hourly retention (domain/retention.ts) deletes old rows by age.
+  {
+    name: "webhook_deliveries_updated_idx",
+    on: "webhook_deliveries (updated_at)",
+    why: "the retention job removes delivery records older than 30 days",
+  },
+  {
+    name: "idempotency_keys_created_idx",
+    on: "idempotency_keys (created_at)",
+    why: "the retention job removes idempotency keys older than 24 hours",
+  },
   {
     name: "inboxes_domain_name_idx",
     on: "inboxes (split_part(address, '@', 2))",
