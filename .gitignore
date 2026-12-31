@@ -5,3 +5,4 @@ cdk.out/
 .rabbitmail/
 api-keys.local.json
 .DS_Store
+dist/

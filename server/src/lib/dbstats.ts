@@ -12,6 +12,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { backgroundStats } from "./background";
+import { admissionStats } from "./admission";
 
 const SLOW_MS = Number(process.env.RM_DB_SLOW_MS ?? 1000);
 const LOG_MS = Number(process.env.RM_DB_LOG_MS ?? 5000);
@@ -138,6 +139,10 @@ export function recordTransaction(ms: number, firstSql: string | undefined, stat
 
 /** How long a caller waited for a free connection. timedOut: the wait gave up (the 10s failure). */
 export function recordConnectWait(ms: number, timedOut: boolean, waiting: number, caller?: string) {
+  const now = Date.now();
+  recentWaits.push({ at: now, ms });
+  while (recentWaits.length && (recentWaits.length > 500 || now - recentWaits[0].at > PRESSURE_WINDOW_MS)) recentWaits.shift();
+  if (timedOut) lastConnectTimeoutAt = now;
   if (ms > maxWaitMs) maxWaitMs = ms;
   if (timedOut) {
     connectTimeouts++;
@@ -145,6 +150,30 @@ export function recordConnectWait(ms: number, timedOut: boolean, waiting: number
   } else if (ms >= SLOW_MS) {
     push({ at: new Date().toISOString(), kind: "connect_wait", ms, waiting_at_start: waiting, caller });
   }
+}
+
+/* ---------------------------- database pressure ---------------------------- */
+// Signals that the database is falling behind, read before a send touches it (lib/admission.ts).
+const PRESSURE_WINDOW_MS = 10_000;
+/** Requests queued for an API connection at or above this: busy. */
+const BUSY_WAITING = Number(process.env.RM_BUSY_POOL_WAITING ?? 5);
+/** Average wait for a connection over the last 10s at or above this: busy. */
+const BUSY_ACQUIRE_MS = Number(process.env.RM_BUSY_ACQUIRE_MS ?? 1000);
+const recentWaits: { at: number; ms: number }[] = [];
+let lastConnectTimeoutAt = 0;
+
+/**
+ * Why the database is too busy to take more writes right now, or null. Based on the last 10 seconds
+ * only, so it clears by itself once the database catches up.
+ */
+export function dbPressure(now = Date.now()): string | null {
+  if (dbFailingForMs(now) > 0) return "database_unavailable";
+  if (now - lastConnectTimeoutAt < PRESSURE_WINDOW_MS) return "connection_timeouts";
+  const pool = inspector?.pool();
+  if (pool && pool.waiting >= BUSY_WAITING) return "connection_queue";
+  const recent = recentWaits.filter((w) => now - w.at < PRESSURE_WINDOW_MS);
+  if (recent.length >= 3 && recent.reduce((n, w) => n + w.ms, 0) / recent.length >= BUSY_ACQUIRE_MS) return "slow_connections";
+  return null;
 }
 
 /* ---------------------------- database health ---------------------------- */
@@ -298,6 +327,8 @@ export async function dbActivity(opts: { top?: number } = {}) {
       .slice(0, top)
       .map((s) => ({ sql: s.sql, count: s.count, mean_ms: Math.round(s.total_ms / s.count), errors: s.errors })),
     background: backgroundStats(),
+    sends: admissionStats(),
+    pressure: dbPressure(),
     statement_shapes: shapes.size,
     statements_not_tracked: otherShapes,
     recent_slow: events,

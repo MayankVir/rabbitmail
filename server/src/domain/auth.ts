@@ -2,6 +2,7 @@ import type { Services } from "../lib/services";
 import { forbidden, notFound, unauthorized } from "../lib/errors";
 import { sha256 } from "../lib/ids";
 import { SESSION_PREFIX, sessionAuth, userForSession, type Role } from "./users";
+import { invalidate, peek, put } from "../lib/cache";
 
 export interface OrgRow {
   id: string;
@@ -38,22 +39,8 @@ export async function authenticate(s: Services, header: string | undefined | nul
     return sessionAuth(s, user, orgHeader);
   }
   if (!key || !key.startsWith("rm_")) throw unauthorized();
-  const row = await s.db.one<any>(
-    `SELECT k.id AS key_id, k.pod_id, k.inbox_id, i.address AS inbox_address, to_jsonb(o) AS org
-       FROM api_keys k
-       JOIN organizations o ON o.id = k.org_id
-       LEFT JOIN inboxes i ON i.id = k.inbox_id
-      WHERE k.key_hash = $1`,
-    [sha256(key)],
-  );
+  const row = await apiKeyRow(s, sha256(key));
   if (!row) throw unauthorized();
-  // Best effort; don't block the request on it.
-  s.db
-    .exec(
-      "UPDATE api_keys SET last_used_at = now() WHERE id = $1::uuid AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')",
-      [row.key_id],
-    )
-    .catch(() => undefined);
   return {
     org: row.org,
     orgId: row.org.id,
@@ -62,6 +49,41 @@ export async function authenticate(s: Services, header: string | undefined | nul
     inboxId: row.inbox_id,
     inboxAddress: row.inbox_address,
   };
+}
+
+/**
+ * Every API request looked its key up. Found keys are cached for 30 seconds (unknown keys are not
+ * cached, so a new key works at once). Deleting or rotating a key, or changing an organization,
+ * clears the cache in this process; another process sees the change within 30 seconds.
+ */
+const KEY_TTL_MS = 30_000;
+
+async function apiKeyRow(s: Services, hash: string): Promise<any | null> {
+  const hit = peek<any>(s, `apikey:${hash}`);
+  if (hit && hit.ageMs < KEY_TTL_MS) return hit.value;
+  const row = await s.db.one<any>(
+    `SELECT k.id AS key_id, k.pod_id, k.inbox_id, i.address AS inbox_address, to_jsonb(o) AS org
+       FROM api_keys k
+       JOIN organizations o ON o.id = k.org_id
+       LEFT JOIN inboxes i ON i.id = k.inbox_id
+      WHERE k.key_hash = $1`,
+    [hash],
+  );
+  if (!row) return null;
+  put(s, `apikey:${hash}`, row);
+  // Best effort, and only when the key is read from the database (at most every 30 seconds).
+  s.db
+    .exec(
+      "UPDATE api_keys SET last_used_at = now() WHERE id = $1::uuid AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')",
+      [row.key_id],
+    )
+    .catch(() => undefined);
+  return row;
+}
+
+/** Call after deleting or rotating API keys or changing an organization (plan, suspension, billing). */
+export function invalidateAuth(s: Services) {
+  invalidate(s, "apikey:");
 }
 
 export function requireOrgKey(a: Auth) {

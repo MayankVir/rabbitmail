@@ -10,6 +10,7 @@ import { isUuid, sha256 } from "../lib/ids";
 import { parse, z } from "../lib/validate";
 import type { Auth, OrgRow } from "./auth";
 import { normalizeEmail, planOf } from "./orgs";
+import { invalidateAuth } from "./auth";
 
 export type Role = "owner" | "admin" | "member";
 export const ROLES: Role[] = ["owner", "admin", "member"];
@@ -409,5 +410,6 @@ export async function adminDeleteOrganization(s: Services, orgId: string) {
   if (!c?.found) throw notFound("Organization");
   if (c.n > 0) throw conflict("organization_not_empty", "Delete the organization's domains and inboxes first");
   await s.db.exec("DELETE FROM organizations WHERE id = $1::uuid", [orgId]);
+  invalidateAuth(s);
   return { status: 204 };
 }

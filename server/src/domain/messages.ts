@@ -7,6 +7,7 @@ import { addressList, labelList, parse, z } from "../lib/validate";
 import { findInbox, type InboxRow } from "./inboxes";
 import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, type OutgoingAttachment } from "./mime";
 import { checkSendPolicy, countSend, sendDomain } from "./policy";
+import { admitSend } from "../lib/admission";
 import { withEvents } from "./events";
 import { tenantName } from "./domains";
 import {
@@ -592,6 +593,17 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
     throw new ApiError(413, "message_too_large", "Message exceeds 30 MB", "Send fewer or smaller attachments.");
   }
 
+  // Before any database work: refuse at once (429) when the database is falling behind or this org
+  // already has too many sends in progress. See lib/admission.ts.
+  const release = admitSend(s, a.orgId);
+  try {
+    return await deliverAdmitted(s, a, inbox, out, recipients);
+  } finally {
+    release();
+  }
+}
+
+async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgoing, recipients: string[]) {
   await checkSendPolicy(s, s.db, a, inbox, recipients);
   const parent = out.parent;
   // Pods are per thread: a source key in the metadata picks the thread's pod (never a conflict);

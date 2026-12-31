@@ -4,6 +4,7 @@ import { badRequest, notFound } from "../lib/errors";
 import { newApiKey } from "../lib/ids";
 import type { Plan } from "../lib/services";
 import { withAddons } from "./billing/catalog";
+import { invalidateAuth } from "./auth";
 
 /** An organization's limits: its plan's, plus any add-ons it pays for. Pass a plan name for the bare plan. */
 export function planOf(s: Services, org: string | Pick<OrgRow, "plan" | "billing_addons">): Plan {
@@ -84,6 +85,7 @@ export async function updateOrganization(s: Services, orgId: string, input: { na
     [orgId, input.plan ?? null, email !== undefined, email ?? null, input.name?.trim() ?? null],
   );
   if (!o) throw notFound("Organization");
+  invalidateAuth(s);
   return serializeOrg(s, o);
 }
 
@@ -94,6 +96,7 @@ export async function suspendOrganization(s: Services, orgId: string, reason: st
     "UPDATE organizations SET suspended_at = now(), suspended_reason = $2, updated_at = now() WHERE id = $1::uuid AND suspended_at IS NULL",
     [orgId, reason],
   );
+  invalidateAuth(s);
   s.log("warn", "organization suspended", { orgId, reason });
 }
 
@@ -103,5 +106,6 @@ export async function unsuspendOrganization(s: Services, orgId: string) {
     [orgId],
   );
   if (!o) throw notFound("Organization");
+  invalidateAuth(s);
   return serializeOrg(s, o);
 }

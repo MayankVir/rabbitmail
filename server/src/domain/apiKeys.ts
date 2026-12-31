@@ -1,5 +1,5 @@
 import type { Services } from "../lib/services";
-import { type Auth, requireNoInboxScope, scopeFilter } from "./auth";
+import { type Auth, invalidateAuth, requireNoInboxScope, scopeFilter } from "./auth";
 import { badRequest, notFound } from "../lib/errors";
 import { isUuid, newApiKey } from "../lib/ids";
 import { parse, z } from "../lib/validate";
@@ -81,6 +81,7 @@ export async function rotateApiKey(s: Services, a: Auth, id: string) {
     "UPDATE api_keys SET prefix = $2, key_hash = $3, last_used_at = NULL WHERE id = $1::uuid RETURNING *",
     [id, k.prefix, k.hash],
   );
+  invalidateAuth(s);
   const inbox = row.inbox_id ? await s.db.one<any>("SELECT address FROM inboxes WHERE id = $1::uuid", [row.inbox_id]) : null;
   return { ...serialize({ ...row, inbox_address: inbox?.address ?? null }), api_key: k.key };
 }
@@ -91,4 +92,5 @@ export async function deleteApiKey(s: Services, a: Auth, id: string) {
   const f = scopeFilter(a, "k", 2);
   const n = await s.db.exec(`DELETE FROM api_keys k WHERE k.id = $1::uuid AND ${f.sql}`, [id, ...f.params]);
   if (!n) throw notFound("API key");
+  invalidateAuth(s);
 }

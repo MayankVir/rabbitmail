@@ -79,4 +79,22 @@ describe("send pipeline", () => {
     expect(h.webhookCalls).toHaveLength(1);
     expect(JSON.parse(h.webhookCalls[0].body)).toMatchObject({ event_type: "message.sent" });
   });
+
+  it("a deleted API key stops working at once, even right after it was used", async () => {
+    const { key } = await h.newOrg("Acme", "startup");
+    const made = await h.call("POST", "/v0/api-keys", { key, body: { name: "temp" } });
+    const temp = made.body.api_key as string;
+    expect((await h.call("GET", "/v0/inboxes", { key: temp })).status).toBe(200); // now cached
+    expect((await h.call("DELETE", `/v0/api-keys/${made.body.api_key_id}`, { key })).status).toBe(204);
+    expect((await h.call("GET", "/v0/inboxes", { key: temp })).status).toBe(401);
+  });
+
+  it("an organization suspended by the operator is refused at once, even with a cached key", async () => {
+    const { key, orgId } = await h.newOrg("Acme", "startup");
+    const inbox = (await h.call("POST", "/v0/inboxes", { key, body: { username: "amy" } })).body.inbox_id as string; // key now cached
+    await h.call("POST", `/admin/organizations/${orgId}/suspend`, { headers: { authorization: `Bearer ${ADMIN}` }, body: { reason: "test" } });
+    const r = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@x.com", subject: "Hi", text: "hello" } });
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe("account_suspended");
+  });
 });

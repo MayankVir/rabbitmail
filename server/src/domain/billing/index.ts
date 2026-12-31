@@ -16,6 +16,7 @@ import { open, seal } from "../../lib/secretBox";
 import { planOf } from "../orgs";
 import { ADDONS, PAID_PLANS, cleanAddons, monthlyCents, paidPlan, type AddonKey } from "./catalog";
 import { dodo, providerError, verifyWebhook, type DodoConfig } from "./dodo";
+import { invalidateAuth } from "../auth";
 
 export const GRACE_DAYS = 7;
 /** Statuses where the subscription still exists and can be changed. */
@@ -512,6 +513,7 @@ export async function applySubscription(s: Services, sub: DodoSubscription): Pro
         s.now(),
       ],
     );
+    invalidateAuth(s);
     if (newPlan !== o.plan) s.log("info", "billing: plan changed", { orgId: o.id, from: o.plan, to: newPlan, status: sub.status });
     return o.id;
   });
@@ -527,6 +529,7 @@ export async function billingSweep(s: Services) {
       RETURNING id, plan`,
     [s.now(), GRACE_DAYS],
   );
+  if (rows.length) invalidateAuth(s);
   for (const r of rows) s.log("warn", "billing: grace period over, moved to free", { orgId: r.id });
   return rows.length;
 }

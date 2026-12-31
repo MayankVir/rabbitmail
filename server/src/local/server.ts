@@ -1,5 +1,6 @@
 /**
- * Local dev server: the full API on http://localhost:3001 without AWS.
+ * The API server. In production (RM_DATABASE_URL and AWS keys set) it is bundled to dist/server.mjs
+ * and run with node; see the Dockerfile. Locally it runs the full API on http://localhost:3001 without AWS:
  *  - Postgres: PGlite persisted in .rabbitmail/pgdata
  *  - SES: simulated. Sends are "delivered" after a second; mail addressed to a local inbox
  *    loops back through the real inbound pipeline, so agents can email each other.
@@ -8,7 +9,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
 import { migrate, pgDriver, serialized } from "../lib/db";
 import { MemoryBlob, MemoryBus, MemoryDns, MemoryLimiter, MemoryMailer, MemoryWs } from "../lib/memory";
 import { NodeDns, S3Blob, SesMailer } from "../lib/aws";
@@ -64,9 +64,11 @@ async function main() {
   const config = configFromEnv();
   process.env.AWS_REGION ??= config.region;
   const databaseUrl = process.env.RM_DATABASE_URL?.trim();
+  // PGlite (an in-process Postgres for local dev) is a dev dependency, loaded only without RM_DATABASE_URL:
+  // the production image does not install it.
   const db = databaseUrl
     ? postgresDb(databaseUrl)
-    : serialized(pgDriver(new PGlite(join(DIR, "pgdata")) as any));
+    : serialized(pgDriver(new (await import("@electric-sql/pglite")).PGlite(join(DIR, "pgdata")) as any));
   const migDir = join(process.cwd(), "db", "migrations");
   await migrate(db, readdirSync(migDir).filter((f) => f.endsWith(".sql")).map((f) => ({ name: f, sql: readFileSync(join(migDir, f), "utf8") })));
 

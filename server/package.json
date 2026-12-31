@@ -12,13 +12,14 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "dev": "tsx src/local/server.ts",
-    "start": "tsx src/local/server.ts",
+    "start": "node --enable-source-maps dist/server.mjs",
     "cdk": "cdk",
     "synth": "cdk synth",
     "deploy": "cdk deploy --require-approval never",
     "bootstrap:org": "tsx scripts/bootstrap.ts",
     "smoke": "tsx scripts/smoke.ts",
-    "loadtest:send": "tsx scripts/loadtest-send.ts"
+    "loadtest:send": "tsx scripts/loadtest-send.ts",
+    "bundle": "esbuild src/local/server.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/server.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1173.0",
@@ -34,7 +35,6 @@
     "mailparser": "^3.14.5",
     "nodemailer": "^10.6.0",
     "pg": "^8.23.1",
-    "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -48,6 +48,7 @@
     "aws-cdk-lib": "^2.277.0",
     "constructs": "^10.8.1",
     "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   }
