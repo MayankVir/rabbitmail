@@ -26,9 +26,13 @@ import { ApiGatewayManagementApiClient, PostToConnectionCommand } from "@aws-sdk
 import { resolveMx } from "node:dns/promises";
 import type { Blob, Bus, Dns, EventRecord, Mailer, PresignOptions, RateLimiter, SendRawInput, WsConnection, WsGateway } from "./services";
 
-/** Bounce, complaint and delivery for every identity, including sends that miss the configuration set. */
+/**
+ * Bounce and complaint for every identity, a safety net for sends that miss the configuration set.
+ * Deliveries come only from the configuration sets: an identity Delivery topic as well would report
+ * every delivered email twice (the duplicate is dropped, but costs a lookup, an update and an insert).
+ */
 const EVENTS_TOPIC = process.env.RM_SNS_EVENTS_TOPIC ?? "arn:aws:sns:ap-south-1:568307822425:rabbitmail-events";
-const IDENTITY_NOTIFICATIONS = ["Bounce", "Complaint", "Delivery"] as const satisfies readonly NotificationType[];
+const IDENTITY_NOTIFICATIONS = ["Bounce", "Complaint"] as const satisfies readonly NotificationType[];
 
 export class S3Blob implements Blob {
   constructor(private bucket: string, private s3 = new S3Client({})) {}
@@ -132,7 +136,7 @@ export class SesMailer implements Mailer {
     }
   }
 
-  /** Publish bounce, complaint, and delivery for every message from this domain. */
+  /** Publish bounces and complaints for every message from this domain (deliveries come from the configuration sets). */
   private async publishIdentityEvents(domain: string) {
     const topic = this.opts.eventsTopicArn ?? EVENTS_TOPIC;
     for (const NotificationType of IDENTITY_NOTIFICATIONS) {
