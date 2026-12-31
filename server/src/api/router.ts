@@ -1,5 +1,6 @@
 /** Framework-free HTTP router shared by the Lambda handler and the local dev server. */
 import { timingSafeEqual } from "node:crypto";
+import { afterWrite } from "../lib/cache";
 import type { Services } from "../lib/services";
 import { ApiError, badRequest, unauthorized, isDbUnavailableError, serviceUnavailable } from "../lib/errors";
 import { authenticate, type Auth } from "../domain/auth";
@@ -122,6 +123,7 @@ export class Router {
     };
     const out = await best.route.handler({ s, req, params: best.params, query, json: call.json, auth });
     const res = isResult(out) ? out : { status: 200, body: out };
+    afterWrite(s, call.method, call.path, auth.orgId);
     return { status: res.status, body: res.body };
   }
 
@@ -132,6 +134,7 @@ export class Router {
       "access-control-allow-origin": "*",
       "access-control-allow-headers": "authorization,content-type,idempotency-key,x-org-id,mcp-protocol-version,mcp-session-id",
       "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+      "access-control-expose-headers": "retry-after",
     };
     if (req.method === "OPTIONS") return { status: 204, headers, body: "" };
     try {
@@ -168,6 +171,7 @@ export class Router {
       }
       const out = await best.route.handler({ s, req, params: best.params, query: req.query, json, auth });
       const res = isResult(out) ? out : { status: 200, body: out };
+      if (best.route.kind === "api") afterWrite(s, req.method, req.path, auth.orgId);
       Object.assign(headers, res.headers ?? {});
       if (res.body === undefined || res.status === 204) return { status: res.status === 200 && res.body === undefined ? 204 : res.status, headers, body: "" };
       if (typeof res.body === "string" && headers["content-type"] !== "application/json") return { status: res.status, headers, body: res.body };

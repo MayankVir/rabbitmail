@@ -13,6 +13,7 @@ import { badRequest, notFound } from "../lib/errors";
 import { isUuid } from "../lib/ids";
 import { METRIC_EVENT_TYPES } from "./events";
 import { findInbox } from "./inboxes";
+import { cached, orgReadKey } from "../lib/cache";
 
 const DAY = 86400;
 const MAX_LOOKBACK_DAYS = 90;
@@ -100,8 +101,15 @@ export async function queryEvents(
  * Totals for one date range: a count per event type, plus bounce and complaint rates. The bounce
  * rate counts hard bounces only, the same rule that suspends a domain. For the console's date filter.
  */
-export async function querySummary(s: Services, sc: MetricsScope, q: { start?: Date; end?: Date }) {
+export async function querySummary(s: Services, orgId: string, sc: MetricsScope, q: { start?: Date; end?: Date }) {
   const r = range(s, q.start, q.end);
+  // A range that ended over a minute ago can't change; one running to "now" is cached briefly.
+  const closed = s.now().getTime() - r.end.getTime() > 60_000;
+  const key = orgReadKey(orgId, "summary", sc, q.start?.toISOString() ?? null, q.end?.toISOString() ?? null);
+  return cached(s, key, closed ? 5 * 60_000 : 30_000, () => loadSummary(s, sc, r));
+}
+
+async function loadSummary(s: Services, sc: MetricsScope, r: Range) {
   const rows = await s.db.query<{ event_type: string; n: number; hard: number }>(
     `SELECT event_type, sum(count)::int AS n,
             (sum(count) FILTER (WHERE event_type = 'message.bounced' AND payload->'bounce'->>'type' = 'Permanent'))::int AS hard

@@ -180,7 +180,7 @@ function metricsRoutes(r: Router, prefix: string, scope: (c: Ctx) => { podId?: s
     queryEvents(c.s, await resolveScope(c.s, c.auth, scope(c)), { event_types: qList(c.query.event_types), ...metricsArgs(c.query) }),
   );
   r.get(`${prefix}/metrics/summary`, async (c) =>
-    querySummary(c.s, await resolveScope(c.s, c.auth, scope(c)), { start: qDate(c.query.start, "start"), end: qDate(c.query.end, "end") }),
+    querySummary(c.s, c.auth.orgId, await resolveScope(c.s, c.auth, scope(c)), { start: qDate(c.query.start, "start"), end: qDate(c.query.end, "end") }),
   );
   r.get(`${prefix}/metrics/rates`, async (c) =>
     queryRates(c.s, await resolveScope(c.s, c.auth, scope(c)), {

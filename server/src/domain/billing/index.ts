@@ -17,6 +17,7 @@ import { planOf } from "../orgs";
 import { ADDONS, PAID_PLANS, cleanAddons, monthlyCents, paidPlan, type AddonKey } from "./catalog";
 import { dodo, providerError, verifyWebhook, type DodoConfig } from "./dodo";
 import { invalidateAuth } from "../auth";
+import { cached, orgReadKey } from "../../lib/cache";
 
 export const GRACE_DAYS = 7;
 /** Statuses where the subscription still exists and can be changed. */
@@ -169,7 +170,12 @@ const addonCart = (c: Catalog, addons: Partial<Record<AddonKey, number>>) =>
 
 /* ---------------- reading state ---------------- */
 
-async function usage(s: Services, orgId: string) {
+/** Counts for the billing page and the sidebar's usage card; cached briefly (see lib/cache). */
+function usage(s: Services, orgId: string) {
+  return cached(s, orgReadKey(orgId, "billing-usage"), 30_000, () => loadUsage(s, orgId));
+}
+
+async function loadUsage(s: Services, orgId: string) {
   const now = s.now();
   const u = await s.db.one<any>(
     `SELECT (SELECT count(*) FROM inboxes WHERE org_id = $1::uuid)::int AS inboxes,

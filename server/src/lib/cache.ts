@@ -52,3 +52,27 @@ export function invalidate(s: Services, prefix: string) {
   const m = store(s);
   for (const k of m.keys()) if (k.startsWith(prefix)) m.delete(k);
 }
+
+/* ---------------- console read caches ----------------
+   Reads the console polls (inbox list, metrics summary, billing usage) are cached per organization
+   for a few seconds, so several tabs, members or quick page switches share one database query.
+   Any write an organization makes through the API clears its entries (see the router), except
+   sends: those only move counters and "last sent" times, which may lag by the TTL. */
+
+const READS = "reads:";
+
+/** Cache key for one of an organization's read results. */
+export const orgReadKey = (orgId: string, ...parts: unknown[]) => `${READS}${orgId}:${JSON.stringify(parts)}`;
+
+export function invalidateOrgReads(s: Services, orgId: string) {
+  invalidate(s, `${READS}${orgId}:`);
+}
+
+/** Sends don't clear an organization's read caches (they would at every message). */
+const SEND_PATH = /\/(send|reply|reply-all|forward)$/;
+
+/** After a successful API write: clear the caller organization's read caches unless it was a send. */
+export function afterWrite(s: Services, method: string, path: string, orgId: string | undefined) {
+  if (!orgId || method === "GET" || method === "HEAD" || SEND_PATH.test(path.split("?")[0])) return;
+  invalidateOrgReads(s, orgId);
+}

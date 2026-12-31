@@ -6,6 +6,7 @@ import { decodeCursor, encodeCursor, isUuid } from "../lib/ids";
 import { isValidLocalPart } from "../lib/addresses";
 import { clientId, parse, z } from "../lib/validate";
 import { planOf } from "./orgs";
+import { cached, orgReadKey } from "../lib/cache";
 import { metadataMode, metadataSchema, mergeMetadata, type Metadata } from "./metadata";
 
 export interface InboxRow {
@@ -162,7 +163,16 @@ export interface InboxFilters {
   before?: Date;
 }
 
+/** Seconds an inbox list page may be served from cache (each row looks up the latest sent and received mail). */
+const INBOX_LIST_TTL_MS = 15_000;
+
 export async function listInboxes(s: Services, a: Auth, q: InboxFilters) {
+  // Keyed by everything that shapes the answer: the caller's scope and every filter.
+  const key = orgReadKey(a.orgId, "inboxes", a.podId ?? null, a.inboxId ?? null, q);
+  return cached(s, key, INBOX_LIST_TTL_MS, () => loadInboxes(s, a, q));
+}
+
+async function loadInboxes(s: Services, a: Auth, q: InboxFilters) {
   const cur = decodeCursor(q.page_token);
   const f = scopeFilter(a, "i", 1, "id");
   const params: unknown[] = [...f.params];
