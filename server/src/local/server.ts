@@ -31,6 +31,8 @@ import { loadPlanLimits } from "../domain/limits";
 import { evaluateActiveDomains, evaluateActiveOrgs } from "../domain/reputation";
 import { runImports } from "../domain/imports";
 import { billingSweep } from "../domain/billing";
+import { startSender } from "../domain/sendQueue";
+import { drainBackground } from "../lib/background";
 
 loadEnvFile(join(process.cwd(), ".env"));
 
@@ -170,6 +172,9 @@ async function main() {
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
   }
 
+  // The send queue's sender: in the worker, or here when no separate worker runs. See domain/sendQueue.ts.
+  const sender = runsJobs ? startSender(s) : null;
+
   if (runsJobs) {
     // Scheduled jobs. runExclusive skips a tick while the previous run is still going (overlapping runs
     // once stacked up and swamped the database), and every query inside goes to the jobs' own
@@ -237,7 +242,7 @@ async function main() {
     const out = await router.handle(s, { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), headers, body }, ADMIN);
     res.writeHead(out.status, out.headers).end(out.body);
   };
-  createServer((req, res) => {
+  const server = createServer((req, res) => {
     // Anything that escapes (a client that hung up mid-body, a bad URL) answers this request only;
     // it must never become an unhandled rejection that takes the whole server down.
     handle(req, res).catch((e) => {
@@ -254,6 +259,24 @@ async function main() {
     // Never print the real admin token: in production these lines go to the container logs.
     console.log(`Admin token     ${databaseUrl ? "(set from RM_ADMIN_TOKEN)" : ADMIN}\n`);
   });
+
+  // On deploy the container is stopped with SIGTERM: stop taking requests, let sends and requests in
+  // progress finish, publish pending events, then exit. Anything unfinished is safe in the database
+  // (queued mail, unpublished events) and is picked up by the next process.
+  let stopping = false;
+  const shutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(JSON.stringify({ level: "info", msg: "shutting down", signal }));
+    const force = setTimeout(() => process.exit(0), 25_000);
+    force.unref();
+    await new Promise<void>((r) => server.close(() => r()));
+    await sender?.stop().catch(() => undefined);
+    await drainBackground(s).catch(() => undefined);
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
 // Log and keep serving: one stray rejection must not restart the container and drop every request.

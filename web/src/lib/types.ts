@@ -308,6 +308,7 @@ export interface UsagePoint {
 export const WEBHOOK_EVENT_TYPES = [
   "message.received",
   "message.sent",
+  "message.failed",
   "message.delivered",
   "message.bounced",
   "message.complained",

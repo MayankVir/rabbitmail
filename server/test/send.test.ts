@@ -22,7 +22,7 @@ describe("send pipeline", () => {
       key,
       body: { to: "lead@x.com", cc: "boss@x.com", subject: "Quick question", text: "hi", labels: ["outreach"] },
     });
-    expect(first.status).toBe(200);
+    expect(first.status).toBe(202);
     const t = first.body.thread_id as string;
     h.advance(1000);
     await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, {
@@ -39,26 +39,26 @@ describe("send pipeline", () => {
     expect(recount).toMatchObject({ message_count: 3, has_attachments: true, labels: ["followup", "outreach", "sent"] });
   });
 
-  it("saves the message as sent in one step and nothing when SES refuses it", async () => {
+  it("saves the message as queued with its queue row, then the queue marks it sent", async () => {
     const { key } = await h.newOrg("Acme", "startup");
     const inbox = (await h.call("POST", "/v0/inboxes", { key, body: { username: "amy" } })).body.inbox_id as string;
+    h.autoSend = false;
     const ok = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@x.com", subject: "Hi", text: "hello" } });
-    const m = await h.s.db.one<any>("SELECT status, ses_message_id, rfc_message_id FROM messages WHERE id = $1::uuid", [ok.body.message_id]);
-    expect(m.status).toBe("sent");
-    expect(m.ses_message_id).toBeTruthy();
-    expect(m.rfc_message_id).toBe(ok.body.rfc_message_id);
+    expect(ok.status).toBe(202);
+    expect(ok.body).toMatchObject({ status: "queued", rfc_message_id: null });
+    const queued = await h.s.db.one<any>("SELECT status, ses_message_id, rfc_message_id, alt_message_id FROM messages WHERE id = $1::uuid", [ok.body.message_id]);
+    expect(queued).toMatchObject({ status: "queued", ses_message_id: null });
+    expect(queued.rfc_message_id).toBe(queued.alt_message_id); // our own Message-ID until SES assigns one
+    expect(await h.s.db.one("SELECT count(*)::int AS n FROM send_queue")).toEqual({ n: 1 });
+    expect((await h.call("GET", `/v0/inboxes/${inbox}/messages/${ok.body.message_id}`, { key })).body.status).toBe("queued");
+    expect(h.mailer.sent).toHaveLength(0);
 
-    const before = await h.s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM messages");
-    const orig = h.mailer.sendRaw.bind(h.mailer);
-    h.mailer.sendRaw = async () => {
-      throw Object.assign(new Error("Email address is not verified"), { name: "MessageRejected" });
-    };
-    const bad = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@x.com", subject: "Hi", text: "hello" } });
-    h.mailer.sendRaw = orig;
-    expect(bad.status).toBe(422);
-    const after = await h.s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM messages");
-    expect(after!.n).toBe(before!.n);
-    expect(await h.s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM threads WHERE message_count = 0")).toEqual({ n: 0 });
+    expect(await h.sendQueue()).toBe(1);
+    const sent = await h.s.db.one<any>("SELECT status, ses_message_id, rfc_message_id, alt_message_id FROM messages WHERE id = $1::uuid", [ok.body.message_id]);
+    expect(sent.status).toBe("sent");
+    expect(sent.rfc_message_id).toBe(`<${h.mailer.sent[0].sesMessageId}@ap-south-1.amazonses.com>`);
+    expect(sent.alt_message_id).toBe(queued.alt_message_id);
+    expect(await h.s.db.one("SELECT count(*)::int AS n FROM send_queue")).toEqual({ n: 0 });
   });
 
   it("answers before webhooks are delivered; they follow in the background", async () => {
@@ -73,9 +73,13 @@ describe("send pipeline", () => {
       { method: "POST", path: `/v0/inboxes/${inbox}/messages/send`, query: {}, headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ to: "lead@x.com", subject: "Hi", text: "hello" }) },
       ADMIN,
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(202);
+    expect(h.mailer.sent).toHaveLength(0);
     expect(h.webhookCalls).toHaveLength(0);
     await drainBackground(h.s);
+    expect(h.webhookCalls).toHaveLength(0); // not sent yet: no message.sent
+    await h.sendQueue();
+    expect(h.mailer.sent).toHaveLength(1);
     expect(h.webhookCalls).toHaveLength(1);
     expect(JSON.parse(h.webhookCalls[0].body)).toMatchObject({ event_type: "message.sent" });
   });

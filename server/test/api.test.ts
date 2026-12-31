@@ -113,7 +113,7 @@ describe("inboxes", () => {
     expect(merged.body.threads.map((t: any) => t.last_direction)).toEqual(["inbound", "outbound", "outbound"]);
     const only = await h.call("GET", `/v0/threads?inbox_ids=${encodeURIComponent(c)}`, { key });
     expect(only.body.threads).toEqual([]);
-    expect(sentB.status).toBe(200);
+    expect(sentB.status).toBe(202);
 
     // Addresses outside the caller's scope are rejected rather than silently ignored.
     const other = await h.newOrg("Other");
@@ -135,7 +135,7 @@ describe("the mail loop: send → SES → reply → thread", () => {
       key,
       body: { to: "Customer <customer@example.com>", subject: "Your order", text: "It shipped!", html: "<p>It shipped!</p>", labels: ["orders"] },
     });
-    expect(sent.status).toBe(200);
+    expect(sent.status).toBe(202);
     expect(h.mailer.sent).toHaveLength(1);
     const out = h.mailer.sent[0];
     expect(out.from).toBe(inboxId);
@@ -144,7 +144,12 @@ describe("the mail loop: send → SES → reply → thread", () => {
     expect(out.tags.rm_message).toBe(sent.body.message_id);
     const raw = out.raw.toString();
     expect(raw).toMatch(/From: "?Support Agent"? <support@/);
-    expect(sent.body.rfc_message_id).toBe(`<${out.sesMessageId}@ap-south-1.amazonses.com>`);
+    // Queued, then sent by the queue: the Message-ID SES assigned is on the message.
+    expect(sent.body.status).toBe("queued");
+    expect(sent.body.rfc_message_id).toBeNull();
+    const sentMsg = (await h.call("GET", `/v0/inboxes/${inboxId}/messages/${sent.body.message_id}`, { key })).body;
+    expect(sentMsg.status).toBe("sent");
+    expect(sentMsg.rfc_message_id).toBe(`<${out.sesMessageId}@ap-south-1.amazonses.com>`);
 
     // message.sent webhook, signed
     const sentHook = h.webhookCalls.find((c) => JSON.parse(c.body).event_type === "message.sent")!;
@@ -165,8 +170,8 @@ describe("the mail loop: send → SES → reply → thread", () => {
       to: [inboxId],
       subject: "Re: Your order",
       text: "Great, thanks! When will it arrive?\n\nOn Fri, 20 Nov 2026, Support Agent wrote:\n> It shipped!",
-      inReplyTo: sent.body.rfc_message_id,
-      references: [sent.body.rfc_message_id],
+      inReplyTo: sentMsg.rfc_message_id,
+      references: [sentMsg.rfc_message_id],
       attachments: [{ filename: "invoice.pdf", content: Buffer.from("%PDF-1.4 fake") }],
     });
     const r = await h.inbound(replyRaw, [inboxId]);
@@ -195,13 +200,13 @@ describe("the mail loop: send → SES → reply → thread", () => {
 
     // 4. Reply back in-thread
     const back = await h.call("POST", `/v0/inboxes/${inboxId}/messages/${received.message_id}/reply`, { key, body: { text: "Tomorrow." } });
-    expect(back.status).toBe(200);
+    expect(back.status).toBe(202);
     expect(back.body.thread_id).toBe(sent.body.thread_id);
     const backRaw = h.mailer.sent[1].raw.toString().replace(/\r\n[ \t]+/g, " ");
     expect(h.mailer.sent[1].to).toEqual(["customer@example.com"]);
     expect(backRaw).toContain("Subject: Re: Your order");
     expect(backRaw).toContain(`In-Reply-To: ${received.rfc_message_id}`);
-    expect(backRaw).toContain(sent.body.rfc_message_id);
+    expect(backRaw).toContain(sentMsg.rfc_message_id);
 
     // 5. Label workflow
     const upd = await h.call("PATCH", `/v0/inboxes/${inboxId}/messages/${received.message_id}`, { key, body: { add_labels: ["replied"], remove_labels: ["unread"] } });
@@ -306,10 +311,14 @@ describe("the mail loop: send → SES → reply → thread", () => {
     const badAddr = await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "nope", text: "y" } });
     expect(badAddr.status).toBe(400);
     h.mailer.failNextSend = Object.assign(new Error("Email address is not verified."), { name: "MessageRejected" });
+    // SES refusing the message is final: no retries, the message is marked failed and dead-lettered.
     const rejected = await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "a@example.com", text: "y" } });
-    expect(rejected.status).toBe(422);
-    const msgs = await h.call("GET", `/v0/inboxes/${inboxId}/messages`, { key });
-    expect(msgs.body.count).toBe(0); // nothing half-sent left behind
+    expect(rejected.status).toBe(202);
+    const failed = await h.call("GET", `/v0/inboxes/${inboxId}/messages/${rejected.body.message_id}`, { key });
+    expect(failed.body.status).toBe("failed");
+    const dead = await h.call("GET", "/admin/send-dead-letters", { headers: { authorization: `Bearer ${ADMIN}` } });
+    expect(dead.body.dead_letters).toEqual([expect.objectContaining({ message_id: rejected.body.message_id, error_code: "domain_not_verified", attempts: 1 })]);
+    expect(await h.sendQueue()).toBe(0);
   });
 
   it("honors Idempotency-Key", async () => {
@@ -398,7 +407,7 @@ describe("bounces, complaints, suppression and reputation", () => {
     expect(ev.body["message.bounced"]).toHaveLength(1);
 
     await h.call("DELETE", `/v0/suppressions/${encodeURIComponent("gone@example.com")}`, { key });
-    expect((await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "gone@example.com", text: "again" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "gone@example.com", text: "again" } })).status).toBe(202);
   });
 
   it("suspends sending when the bounce rate crosses the threshold, but keeps receiving", async () => {
@@ -421,21 +430,21 @@ describe("bounces, complaints, suppression and reputation", () => {
     const r = await h.inbound(await h.composeInbound({ from: "x@y.com", to: [inboxId], subject: "still here", text: "hi" }), [inboxId]);
     expect(r.stored).toBe(1);
     await h.call("POST", `/admin/organizations/${orgId}/unsuspend`, { headers: admin });
-    expect((await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "new@example.com", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "new@example.com", text: "hi" } })).status).toBe(202);
   });
 
   it("enforces daily plan send limits", async () => {
     const { key } = await h.newOrg("Free", "free"); // 100/day
     const inbox = (await h.call("POST", "/v0/inboxes", { key, body: {} })).body.inbox_id;
     const many = Array.from({ length: 50 }, (_, i) => `r${i}@example.com`);
-    expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: many, text: "a" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: many, text: "a" } })).status).toBe(202);
     expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { bcc: many, to: "x@example.com", text: "b" } })).status).toBe(400);
-    expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: many, text: "b" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: many, text: "b" } })).status).toBe(202);
     const over = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "one@example.com", text: "c" } });
     expect(over.status).toBe(403);
     expect(over.body.code).toBe("send_limit_exceeded");
     h.advance(25 * 3600_000);
-    expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "one@example.com", text: "c" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "one@example.com", text: "c" } })).status).toBe(202);
   });
 
   it("applies send block and allow lists", async () => {
@@ -446,7 +455,7 @@ describe("bounces, complaints, suppression and reputation", () => {
     const lists = await h.call("GET", "/v0/lists?direction=send", { key });
     expect(lists.body.entries).toHaveLength(1);
     await h.call("DELETE", `/v0/lists/${lists.body.entries[0].entry_id}`, { key });
-    expect((await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "ceo@competitor.com", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${inboxId}/messages/send`, { key, body: { to: "ceo@competitor.com", text: "hi" } })).status).toBe(202);
   });
 });
 
@@ -527,7 +536,7 @@ describe("pods and scoped API keys", () => {
     const inboxKey = (await h.call("POST", "/v0/api-keys", { key, body: { name: "one inbox", inbox_id: ia.inbox_id } })).body.api_key;
     expect((await h.call("GET", "/v0/inboxes", { key: inboxKey })).body.count).toBe(1);
     expect((await h.call("POST", "/v0/inboxes", { key: inboxKey, body: {} })).status).toBe(403);
-    expect((await h.call("POST", `/v0/inboxes/${ia.inbox_id}/messages/send`, { key: inboxKey, body: { to: "x@example.com", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/${ia.inbox_id}/messages/send`, { key: inboxKey, body: { to: "x@example.com", text: "hi" } })).status).toBe(202);
     expect((await h.call("POST", `/v0/inboxes/${ib.inbox_id}/messages/send`, { key: inboxKey, body: { to: "x@example.com", text: "hi" } })).status).toBe(404);
 
     // pod-scoped metrics only count that pod
@@ -550,7 +559,7 @@ describe("drafts", () => {
     expect((await h.call("POST", `/v0/inboxes/${inboxId}/drafts`, { key, body: { client_id: "p1" } })).body.draft_id).toBe(d.body.draft_id);
     await h.call("PATCH", `/v0/inboxes/${inboxId}/drafts/${d.body.draft_id}`, { key, body: { text: "v2 reviewed" } });
     const sent = await h.call("POST", `/v0/inboxes/${inboxId}/drafts/${d.body.draft_id}/send`, { key, body: { add_labels: ["approved"] } });
-    expect(sent.status).toBe(200);
+    expect(sent.status).toBe(202);
     expect(h.mailer.sent[0].raw.toString()).toContain("v2 reviewed");
     expect((await h.call("GET", `/v0/inboxes/${inboxId}/drafts/${d.body.draft_id}`, { key })).status).toBe(404);
     expect((await h.call("POST", `/v0/inboxes/${inboxId}/drafts/${d.body.draft_id}/send`, { key, body: {} })).status).toBe(404);
@@ -563,6 +572,7 @@ describe("drafts", () => {
     expect(await sendDueDrafts(h.s)).toBe(0);
     h.advance(3601_000);
     expect(await sendDueDrafts(h.s)).toBe(1);
+    await h.sendQueue();
     expect(h.mailer.sent.at(-1)!.to).toEqual(["later@example.com"]);
   });
 });
@@ -691,7 +701,7 @@ describe("operator activity", () => {
       key,
       body: { to: "lead@example.com", subject: "Hello there", text: "hi" },
     });
-    expect(sent.status).toBe(200);
+    expect(sent.status).toBe(202);
 
     const events = await h.call("GET", "/v0/events?limit=20", { key });
     expect(events.status).toBe(200);

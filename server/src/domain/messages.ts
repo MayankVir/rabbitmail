@@ -6,10 +6,9 @@ import { canonicalRecipient, domainOf, formatMailbox, parseMailbox, toList, uniq
 import { addressList, labelList, parse, z } from "../lib/validate";
 import { findInbox, type InboxRow } from "./inboxes";
 import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, type OutgoingAttachment } from "./mime";
-import { checkSendPolicy, countSend, sendDomain } from "./policy";
+import { checkSendPolicy, countSend } from "./policy";
 import { admitSend } from "../lib/admission";
-import { withEvents } from "./events";
-import { tenantName } from "./domains";
+import { enqueueSend, priorityFor, sendNow, wakeSender, type Envelope } from "./sendQueue";
 import {
   appendMetadataFilters,
   derivedColumns,
@@ -552,31 +551,11 @@ export async function forwardMessage(s: Services, a: Auth, inboxKey: string, mes
   });
 }
 
-function mapSesError(e: any): never {
-  const name = e?.name ?? "";
-  const msg = String(e?.message ?? e);
-  if (name === "MessageRejected" || name === "BadRequestException") {
-    if (/not verified/i.test(msg)) throw unprocessable("domain_not_verified", `Sending identity not verified: ${msg}`, "Verify the inbox's domain.");
-    throw new ApiError(400, "message_rejected", `Message rejected: ${msg}`);
-  }
-  if (name === "TooManyRequestsException" || name === "LimitExceededException" || name === "Throttling") {
-    throw new ApiError(429, "rate_limited", "Sending rate exceeded, retry shortly", "Retry with exponential backoff.");
-  }
-  if (name === "AccountSuspendedException" || name === "SendingPausedException" || name === "MailFromDomainNotVerifiedException") {
-    throw new ApiError(503, "sending_unavailable", `Sending is temporarily unavailable: ${msg}`);
-  }
-  throw e;
-}
-
 /**
- * The send pipeline: policy checks → MIME → S3 → SES → one transaction (thread, message as sent,
- * the message.sent event) → respond. Webhooks and WebSockets are published in the background, and
- * delivery, bounces and opens arrive later from SES and update the message on their own.
- *
- * Nothing is written to the database before SES accepts the message, so a rejected send leaves
- * nothing behind but its S3 objects, which are removed. If the database write fails after SES
- * accepted the message, the mail is out: the write is retried in the background and the caller
- * still gets its ids.
+ * Accepting a send: checks → MIME → files stored → one transaction (thread, message as 'queued',
+ * send_queue row) → answer. The send queue (domain/sendQueue.ts) gets it to SES at a steady rate and
+ * records the outcome: message.sent, or after retries message.failed. Console sends are sent at
+ * once by this request and answer with the outcome, as before.
  */
 export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoing) {
   assertCanSend(a);
@@ -593,9 +572,9 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
     throw new ApiError(413, "message_too_large", "Message exceeds 30 MB", "Send fewer or smaller attachments.");
   }
 
-  // Before any database work: refuse at once (429) when the database is falling behind or this org
-  // already has too many sends in progress. See lib/admission.ts.
-  const release = admitSend(s, a.orgId);
+  // Before any database work: refuse at once (429) when the database is failing, and wait for a slot
+  // when this org already has many sends being accepted. See lib/admission.ts.
+  const release = await admitSend(s, a.orgId);
   try {
     return await deliverAdmitted(s, a, inbox, out, recipients);
   } finally {
@@ -654,73 +633,31 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
   const meta: Metadata = out.metadata ? mergeMetadata(parentThread?.metadata, out.metadata) : (parentThread?.metadata ?? {});
   const derived = derivedColumns(meta, out.to[0] ?? out.cc[0] ?? null);
 
-  let sesMessageId: string;
-  try {
-    const tags: Record<string, string> = { rm_org: inbox.org_id, rm_inbox: inbox.id, rm_message: id };
-    if (podId) tags.rm_pod = podId;
-    const tenant = await sendingTenant(s, inbox);
-    const send = (t: string | undefined) =>
-      s.mailer.sendRaw({ from: inbox.address, to: out.to, cc: out.cc, bcc: out.bcc, raw, configurationSet, tags, tenant: t });
-    try {
-      sesMessageId = (await send(tenant)).sesMessageId;
-    } catch (e: any) {
-      // A tenant problem (missing, not associated, paused by SES) must not stop the org's mail:
-      // send once more without it and leave a trace for the operator.
-      if (!tenant || !/tenant/i.test(`${e?.name ?? ""} ${e?.message ?? ""}`)) throw e;
-      s.log("warn", "tenant send failed; sent without tenant", { tenant, error: String(e?.message ?? e) });
-      sesMessageId = (await send(undefined)).sesMessageId;
-    }
-  } catch (e) {
-    await s.blob.delete(blobKeys).catch(() => undefined);
-    mapSesError(e);
-  }
-  countSend(s, inbox.org_id, recipients.length);
+  const tags: Record<string, string> = { rm_org: inbox.org_id, rm_inbox: inbox.id, rm_message: id };
+  if (podId) tags.rm_pod = podId;
+  const envelope: Envelope = {
+    from: inbox.address,
+    to: out.to,
+    cc: out.cc,
+    bcc: out.bcc,
+    configurationSet,
+    tags,
+    recipients: recipients.length,
+    raw_key: `${prefix}/raw.eml`,
+    inbox: { id: inbox.id, org_id: inbox.org_id, domain_id: inbox.domain_id, address: inbox.address },
+  };
+  const consoleUser = !!a.user;
+  const priority = await priorityFor(s, inbox.org_id, consoleUser);
 
   const now = s.now();
-  const rfcId = `<${sesMessageId}@${s.config.sesMessageIdDomain}>`;
   const labels = [...new Set([SYSTEM_LABEL_SENT, ...out.labels])].sort();
   const preview = makePreview(text);
-  const row: MessageRow = {
-    id,
-    org_id: inbox.org_id,
-    pod_id: podId,
-    inbox_id: inbox.id,
-    inbox_address: inbox.address,
-    thread_id: threadId,
-    direction: "outbound",
-    rfc_message_id: rfcId,
-    alt_message_id: messageId,
-    ses_message_id: sesMessageId,
-    from_addr: inbox.address,
-    to_addrs: out.to,
-    cc_addrs: out.cc,
-    bcc_addrs: out.bcc,
-    reply_to: out.replyTo,
-    subject: out.subject,
-    preview,
-    labels,
-    in_reply_to: parent?.rfc_message_id ?? null,
-    references_ids: references,
-    headers: {},
-    size_bytes: raw.length,
-    raw_key: `${prefix}/raw.eml`,
-    body_key: `${prefix}/body.json`,
-    has_attachments: attRows.length > 0,
-    status: "sent",
-    delivery_status: null,
-    auth_results: null,
-    track_opens: out.trackOpens,
-    opened_at: null,
-    sent_at: now.toISOString(),
-    metadata: meta,
-    campaign_id: derived.campaign_id,
-    lead_email: derived.lead_email,
-    created_at: now.toISOString(),
-  };
 
-  // Thread totals are updated in place (one more message), instead of recounting the whole thread.
-  const record = () =>
-    withEvents(s, async (db, emit) => {
+  // One transaction: the thread (new, or one more message), the message as 'queued', and its queue
+  // row. Until the sender gets it out, the message's Message-ID is the one we generated; SES assigns
+  // its own when it accepts the message, and both are kept (rfc_message_id / alt_message_id).
+  try {
+    await s.db.tx(async (db) => {
       if (isNewThread) {
         await db.exec(
           `INSERT INTO threads (id, org_id, pod_id, inbox_id, subject, preview, senders, recipients, labels, message_count,
@@ -757,13 +694,13 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
            from_addr, to_addrs, cc_addrs, bcc_addrs, reply_to, subject, preview, labels, in_reply_to, references_ids, headers,
            size_bytes, raw_key, body_key, has_attachments, status, track_opens, search_tsv, sent_at, created_at, metadata,
            campaign_id, lead_email)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'outbound', $6, $7, $8, $9, $10::text[], $11::text[], $12::text[],
-           $13::text[], $14, $15, $16::text[], $17, $18::text[], '{}'::jsonb, $19::bigint, $20, $21, $22::boolean, 'sent',
-           $23::boolean, to_tsvector('simple', $24), $25::timestamptz, $25::timestamptz, $26::jsonb, $27, $28)`,
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'outbound', $6, $6, NULL, $7, $8::text[], $9::text[], $10::text[],
+           $11::text[], $12, $13, $14::text[], $15, $16::text[], '{}'::jsonb, $17::bigint, $18, $19, $20::boolean, 'queued',
+           $21::boolean, to_tsvector('simple', $22), NULL, $23::timestamptz, $24::jsonb, $25, $26)`,
         [
-          id, inbox.org_id, podId, inbox.id, threadId, rfcId, messageId, sesMessageId, inbox.address, out.to, out.cc, out.bcc,
-          out.replyTo, out.subject, preview, labels, parent?.rfc_message_id ?? null, references, raw.length, row.raw_key,
-          row.body_key, attRows.length > 0, out.trackOpens, `${out.subject} ${text}`.slice(0, 100_000), now, meta,
+          id, inbox.org_id, podId, inbox.id, threadId, messageId, inbox.address, out.to, out.cc, out.bcc,
+          out.replyTo, out.subject, preview, labels, parent?.rfc_message_id ?? null, references, raw.length, `${prefix}/raw.eml`,
+          `${prefix}/body.json`, attRows.length > 0, out.trackOpens, `${out.subject} ${text}`.slice(0, 100_000), now, meta,
           derived.campaign_id, derived.lead_email,
         ],
       );
@@ -774,45 +711,24 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
           [r.id, id, inbox.org_id, r.x.filename ?? null, r.x.contentType ?? null, r.x.content.length, r.x.contentId ?? null, !!r.x.inline, r.key],
         );
       }
-      await emit({
-        org_id: inbox.org_id,
-        pod_id: podId,
-        inbox_id: inbox.id,
-        event_type: "message.sent",
-        message_id: id,
-        count: recipients.length,
-        data: {
-          message: serializeMessage(row),
-          send: { inbox_id: inbox.address, thread_id: threadId, message_id: id, timestamp: now.toISOString(), recipients },
-        },
-      });
+      await enqueueSend(s, db, { messageId: id, orgId: inbox.org_id, priority, envelope });
     });
-
-  try {
-    await record();
   } catch (e) {
-    // SES already has the message: never report it as failed. Keep trying in the background, and log
-    // everything needed to restore the row by hand if this process stops before it succeeds.
-    s.log("error", "sent message not saved; retrying in background", { message_id: id, thread_id: threadId, ses_message_id: sesMessageId, error: String((e as Error)?.message ?? e) });
-    // Not in the background queue: a retry waits minutes and must not hold up event publishing.
-    void retry(s, record, id);
+    // Nothing was saved and nothing was sent: remove the stored files and let the error answer.
+    await s.blob.delete(blobKeys).catch(() => undefined);
+    throw e;
   }
-  return { message_id: id, thread_id: threadId, rfc_message_id: rfcId, pod_id: podId, metadata: meta };
-}
+  countSend(s, inbox.org_id, recipients.length);
 
-/** Retry a write that must not be lost: up to 8 tries over about 4 minutes. */
-async function retry(s: Services, fn: () => Promise<unknown>, id: string) {
-  for (let i = 0; i < 8; i++) {
-    await new Promise((r) => setTimeout(r, Math.min(60_000, 1000 * 2 ** i)));
-    try {
-      await fn();
-      s.log("warn", "sent message saved after retry", { message_id: id, attempt: i + 1 });
-      return;
-    } catch (e) {
-      if (/duplicate key/i.test(String((e as Error)?.message))) return; // an earlier try did commit
-    }
+  const result = { message_id: id, thread_id: threadId, pod_id: podId, metadata: meta };
+  // The dashboard sends at once and shows the outcome, as before; everything else is answered now
+  // (202) and sent by the queue, at most RM_SEND_RATE recipients a second.
+  if (consoleUser) {
+    const r = await sendNow(s, id);
+    if (r.status === "sent") return { ...result, rfc_message_id: r.rfc_message_id, status: "sent" as const };
   }
-  s.log("error", "sent message could not be saved", { message_id: id });
+  wakeSender();
+  return { ...result, rfc_message_id: null, status: "queued" as const };
 }
 
 function sortedUnique(xs: string[]) {
@@ -822,13 +738,4 @@ function sortedUnique(xs: string[]) {
 function uniqueRefs(refs: string[]) {
   const seen = new Set<string>();
   return refs.filter((r) => r && !seen.has(r) && seen.add(r));
-}
-
-/** The SES tenant for a send: the domain's own tenant, or the org's tenant when tenants are on globally. */
-async function sendingTenant(s: Services, inbox: { org_id: string; domain_id: string | null }) {
-  if (inbox.domain_id) {
-    const d = await sendDomain(s, inbox.domain_id);
-    if (d?.ses_tenant) return d.ses_tenant;
-  }
-  return s.config.sesTenantsEnabled ? tenantName(inbox.org_id) : undefined;
 }

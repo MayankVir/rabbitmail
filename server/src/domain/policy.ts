@@ -3,12 +3,13 @@ import type { Db } from "../lib/db";
 import type { Services } from "../lib/services";
 import type { Auth } from "./auth";
 import type { InboxRow } from "./inboxes";
-import { ApiError, forbidden } from "../lib/errors";
+import { forbidden } from "../lib/errors";
 import { domainOf } from "../lib/addresses";
 import { describeSuspension } from "./auth";
 import { planOf } from "./orgs";
 import { storageBytes } from "./billing";
 import { cached, invalidate, peek, put } from "../lib/cache";
+import { queuedRecipients } from "./sendQueue";
 
 interface ListEntry {
   list_type: "allow" | "block";
@@ -61,7 +62,7 @@ export function invalidateDomain(s: Services, domainId: string) {
 }
 
 /**
- * Emails sent today (last 24h) and this month. Summing the events on every send read more rows as
+ * Emails sent today (last 24h) and this month, plus those waiting in the send queue. Summing the events on every send read more rows as
  * the day went on; now the totals are read once a minute and this process's sends are added on top.
  */
 async function sendUsage(s: Services, orgId: string, withMonth: boolean): Promise<{ day: number; month: number }> {
@@ -77,7 +78,9 @@ async function sendUsage(s: Services, orgId: string, withMonth: boolean): Promis
         AND created_at >= ${withMonth ? "least(date_trunc('month', $2::timestamptz), $2::timestamptz - interval '1 day')" : "$2::timestamptz - interval '1 day'"}`,
     [orgId, now],
   );
-  const value = { day: usage?.day ?? 0, month: usage?.month ?? 0, withMonth };
+  // Mail accepted but still in the send queue counts too, or a big batch could overshoot the quota.
+  const waiting = await queuedRecipients(s, orgId);
+  const value = { day: (usage?.day ?? 0) + waiting, month: (usage?.month ?? 0) + waiting, withMonth };
   put(s, key, value);
   return value;
 }
@@ -167,15 +170,5 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
       });
     }
   }
-
-  // Last, so a message that is refused above does not use up the rate.
-  if (plan.sendPerSecond !== null) {
-    const rl = await s.limiter.hit(`send:${a.orgId}`, plan.sendPerSecond, 1);
-    if (!rl.allowed) {
-      throw new ApiError(429, "send_rate_exceeded", `Send rate of ${plan.sendPerSecond} emails/second exceeded`, "Wait for Retry-After seconds, then send again.", {
-        limit: plan.sendPerSecond,
-        retry_after_sec: rl.retryAfterSec,
-      });
-    }
-  }
+  // No per-second check here: sends over the rate are queued and paced (domain/sendQueue.ts), not refused.
 }

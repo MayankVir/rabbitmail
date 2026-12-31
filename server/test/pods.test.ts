@@ -114,7 +114,7 @@ describe("pods from metadata", () => {
     const inboxes = (await h.call("GET", "/v0/inboxes?limit=10", { key })).body.inboxes;
     const amber = inboxes.find((i: any) => i.domain === "amber.jenna.example").email;
     const sent = await h.call("POST", `/v0/inboxes/${amber}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "Hello" } });
-    expect(sent.status).toBe(200);
+    expect(sent.status).toBe(202);
     expect(sent.body.pod_id).toBeNull();
 
     const r = await h.call("POST", "/v0/pods/auto-assign", { key });
@@ -142,7 +142,7 @@ describe("metadata on mail", () => {
     const { key, inbox } = await setup();
     const meta = { source_id: "jenna", campaign_id: "spring-launch", lead: { email: "Lead@Client.test", name: "Lee" }, crm: { id: 7 } };
     const sent = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "lead@client.test", subject: "Hi", text: "Hello", metadata: meta } });
-    expect(sent.status).toBe(200);
+    expect(sent.status).toBe(202);
     expect(sent.body.pod_id).toBeTruthy();
     expect(sent.body.metadata).toEqual(meta);
 
@@ -167,7 +167,7 @@ describe("metadata on mail", () => {
 
     // Pods are per thread: a send naming another source from the same inbox goes to that source's pod.
     const other = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "b@client.test", subject: "x", text: "x", metadata: { customer_website: "https://www.morgan.example/" } } });
-    expect(other.status).toBe(200);
+    expect(other.status).toBe(202);
     expect(other.body.pod_id).toBeTruthy();
     expect(other.body.pod_id).not.toBe(sent.body.pod_id);
     expect((await h.call("GET", `/v0/inboxes/${inbox}`, { key })).body.pod_id).toBe(sent.body.pod_id);

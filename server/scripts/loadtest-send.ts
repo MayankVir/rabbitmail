@@ -4,13 +4,15 @@
  *   RM_API_URL=https://api.rabbitmail.cc \
  *   RM_API_KEY=rm_...            # a key of the org to test with (its own org only)
  *   RM_ADMIN_TOKEN=...           # optional: adds database numbers from /admin/db/activity
- *   npm run loadtest:send -- --inbox you@yourdomain.com --rate 10 --seconds 60
+ *   npm run loadtest:send -- --inbox you@yourdomain.com --rate 10 --seconds 60 [--burst 300]
  *
  * Mail goes to the SES mailbox simulator (success@simulator.amazonses.com) unless --to is given:
  * SES accepts it and reports it delivered, but nobody receives it and reputation is not affected.
  *
  * Sends are fired on a fixed schedule whether or not earlier ones have answered (like real clients),
- * so a slow API shows up as rising latency and errors, not as a slower test.
+ * so a slow API shows up as rising latency and errors, not as a slower test. --burst N also fires N
+ * at once at the start. Sends are queued (202) and paced out by the send queue; the test then waits
+ * for the queue to empty and checks every accepted message's final status.
  */
 const args = Object.fromEntries(
   process.argv.slice(2).reduce<[string, string][]>((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -23,13 +25,14 @@ const rate = Number(args.rate ?? 5);
 const seconds = Number(args.seconds ?? 30);
 const to = args.to ?? "success@simulator.amazonses.com";
 const timeoutMs = Number(args.timeout ?? 30_000);
+const burst = Number(args.burst ?? 0);
 
 if (!key || !inbox || !(rate > 0) || !(seconds > 0)) {
   console.error("Set RM_API_KEY and pass --inbox <address> [--rate 5] [--seconds 30] [--to address]. See the top of this file.");
   process.exit(1);
 }
-if (rate * seconds > 5000) {
-  console.error(`That is ${rate * seconds} emails; keep a run under 5000 (SES daily quota and your plan's daily limit).`);
+if (rate * seconds + burst > 5000) {
+  console.error(`That is ${rate * seconds + burst} emails; keep a run under 5000 (SES daily quota and your plan's daily limit).`);
   process.exit(1);
 }
 
@@ -44,7 +47,8 @@ async function dbActivity(): Promise<any | null> {
   }
 }
 
-const results: { ms: number; status: number; code?: string }[] = [];
+const results: { ms: number; status: number; code?: string; id?: string }[] = [];
+const accepted = (r: { status: number }) => r.status === 200 || r.status === 202;
 async function sendOne(i: number) {
   const t0 = performance.now();
   try {
@@ -55,7 +59,7 @@ async function sendOne(i: number) {
       signal: AbortSignal.timeout(timeoutMs),
     });
     const body: any = await r.json().catch(() => ({}));
-    results.push({ ms: performance.now() - t0, status: r.status, code: r.ok ? undefined : body?.code });
+    results.push({ ms: performance.now() - t0, status: r.status, code: r.ok ? undefined : body?.code, id: body?.message_id });
   } catch (e: any) {
     results.push({ ms: performance.now() - t0, status: 0, code: e?.name === "TimeoutError" ? "client_timeout" : "network_error" });
   }
@@ -65,34 +69,67 @@ const pct = (xs: number[], p: number) => (xs.length ? xs[Math.min(xs.length - 1,
 
 async function main() {
   const total = Math.round(rate * seconds);
-  console.log(`Sending ${total} emails from ${inbox} to ${to} at ${rate}/s for ${seconds}s via ${api}`);
+  console.log(`Sending ${burst ? `${burst} at once, then ` : ""}${total} emails from ${inbox} to ${to} at ${rate}/s for ${seconds}s via ${api}`);
   const before = await dbActivity();
   const started = performance.now();
   const inflight: Promise<void>[] = [];
+  for (let b = 0; b < burst; b++) inflight.push(sendOne(total + b + 1));
   for (let i = 0; i < total; i++) {
     const due = started + (i * 1000) / rate;
     const wait = due - performance.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     inflight.push(sendOne(i + 1));
     if ((i + 1) % Math.max(1, Math.round(rate * 10)) === 0) {
-      const ok = results.filter((r) => r.status === 200).length;
-      console.log(`  ${i + 1}/${total} fired, ${results.length} answered, ${ok} ok`);
+      console.log(`  ${i + 1 + burst}/${total + burst} fired, ${results.length} answered, ${results.filter(accepted).length} accepted`);
     }
   }
   await Promise.all(inflight);
   const elapsed = (performance.now() - started) / 1000;
+
+  const ok = results.filter(accepted);
+  const lat = ok.map((r) => r.ms).sort((a, b) => a - b);
+  const byCode = new Map<string, number>();
+  for (const r of results) {
+    const k = accepted(r) ? String(r.status) : `${r.status} ${r.code ?? ""}`.trim();
+    byCode.set(k, (byCode.get(k) ?? 0) + 1);
+  }
+  console.log(`\nAnswered ${results.length} in ${elapsed.toFixed(1)}s (${(results.length / elapsed).toFixed(1)}/s); ${ok.length} accepted`);
+  console.log(`Responses: ${[...byCode].map(([k, v]) => `${k} × ${v}`).join(", ")}`);
+  console.log(`Latency of accepted sends (ms): p50 ${pct(lat, 50).toFixed(0)}, p95 ${pct(lat, 95).toFixed(0)}, p99 ${pct(lat, 99).toFixed(0)}, max ${(lat.at(-1) ?? 0).toFixed(0)}`);
+
+  // Wait for the send queue to empty, then check what became of every accepted message.
+  if (admin) {
+    const t0 = performance.now();
+    for (;;) {
+      const q: any = await fetch(`${api}/admin/send-queue`, { headers: { authorization: `Bearer ${admin}` } }).then((r) => r.json()).catch(() => null);
+      const waiting = (q?.queue ?? []).reduce((n: number, x: any) => n + x.waiting, 0);
+      if (q && waiting === 0) break;
+      if (performance.now() - t0 > 15 * 60_000) {
+        console.log("  queue still not empty after 15 minutes");
+        break;
+      }
+      console.log(`  queue: ${waiting} waiting`);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+    const drained = (performance.now() - started) / 1000;
+    console.log(`Queue empty ${drained.toFixed(1)}s after the first send (${(ok.length / drained).toFixed(1)} sent/s overall)`);
+  }
+  const statuses = new Map<string, number>();
+  const ids = ok.map((r) => r.id).filter(Boolean) as string[];
+  for (let i = 0; i < ids.length; i += 10) {
+    await Promise.all(
+      ids.slice(i, i + 10).map(async (id) => {
+        const m: any = await fetch(`${api}/v0/inboxes/${encodeURIComponent(inbox)}/messages/${id}`, { headers: { authorization: `Bearer ${key}` } })
+          .then((r) => r.json())
+          .catch(() => ({}));
+        statuses.set(m.status ?? "unknown", (statuses.get(m.status ?? "unknown") ?? 0) + 1);
+      }),
+    );
+  }
+  console.log(`Final status of accepted messages: ${[...statuses].map(([k, v]) => `${k} × ${v}`).join(", ")}`);
   // Give background work (webhooks, SES delivery notifications) a moment before reading the database numbers.
   await new Promise((r) => setTimeout(r, 15_000));
   const after = await dbActivity();
-
-  const ok = results.filter((r) => r.status === 200);
-  const lat = ok.map((r) => r.ms).sort((a, b) => a - b);
-  const byCode = new Map<string, number>();
-  for (const r of results) byCode.set(r.status === 200 ? "200" : `${r.status} ${r.code ?? ""}`.trim(), (byCode.get(r.status === 200 ? "200" : `${r.status} ${r.code ?? ""}`.trim()) ?? 0) + 1);
-
-  console.log(`\nAnswered ${results.length} in ${elapsed.toFixed(1)}s (${(results.length / elapsed).toFixed(1)}/s); ${ok.length} sent`);
-  console.log(`Responses: ${[...byCode].map(([k, v]) => `${k} × ${v}`).join(", ")}`);
-  console.log(`Latency of successful sends (ms): p50 ${pct(lat, 50).toFixed(0)}, p95 ${pct(lat, 95).toFixed(0)}, p99 ${pct(lat, 99).toFixed(0)}, max ${(lat.at(-1) ?? 0).toFixed(0)}`);
 
   if (before && after && before.since === after.since && ok.length) {
     const prev = new Map<string, number>((before.busiest_statements ?? []).map((s: Shape) => [s.sql, s.count]));

@@ -11,6 +11,7 @@ import { defer } from "../lib/background";
 export const DELIVERABLE_EVENT_TYPES = [
   "message.received",
   "message.sent",
+  "message.failed",
   "message.delivered",
   "message.bounced",
   "message.complained",
@@ -27,6 +28,7 @@ export const METRIC_EVENT_TYPES = [
   "message.received.blocked",
   "message.received.unauthenticated",
   "message.sent",
+  "message.failed",
   "message.delivered",
   "message.bounced",
   "message.complained",

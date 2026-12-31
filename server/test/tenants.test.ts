@@ -49,7 +49,7 @@ describe("SES tenants", () => {
     await h.call("POST", `/admin/organizations/${orgId}/ses-tenant`, { headers: admin });
     h.mailer.failNextSend = Object.assign(new Error("Tenant org-x is paused"), { name: "BadRequestException" });
     const r = await h.call("POST", `/v0/inboxes/${d.inboxes[0].inbox_id}/messages/send`, { key, body: { to: ["a@x.test"], subject: "s", text: "t" } });
-    expect(r.status).toBe(200);
+    expect(r.status).toBe(202);
     expect(h.mailer.sent.at(-1)!.tenant).toBeUndefined();
   });
 });

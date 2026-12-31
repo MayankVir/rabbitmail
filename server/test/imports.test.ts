@@ -314,7 +314,7 @@ describe("AgentMail import", () => {
     expect(lone.thread_id).not.toBe(t1.thread_id);
     // We answered the lead in that lone thread before the catch-up.
     const lastId = (await h.call("GET", `/v0/threads/${lone.thread_id}`, { key })).body.messages[0].message_id;
-    expect((await h.call("POST", `/v0/inboxes/support@acme.example/messages/${lastId}/reply`, { key, body: { text: "Great" } })).status).toBe(200);
+    expect((await h.call("POST", `/v0/inboxes/support@acme.example/messages/${lastId}/reply`, { key, body: { text: "Great" } })).status).toBe(202);
 
     // Nothing to join until the original is here.
     const admin = { headers: { authorization: `Bearer ${ADMIN}` } };

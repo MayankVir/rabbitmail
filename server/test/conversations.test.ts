@@ -91,14 +91,15 @@ describe("threads", () => {
     await verifyDomain("acme.io");
 
     const first = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", subject: "Quick question", text: "hi" } });
-    expect(first.status).toBe(200);
+    expect(first.status).toBe(202);
     h.advance(3 * 86400_000); // the follow-up goes out days later
     const follow = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", thread_id: first.body.thread_id, text: "following up" } });
     expect(follow.body.thread_id).toBe(first.body.thread_id);
     expect(follow.body.message_id).not.toBe(first.body.message_id);
     const raw = h.mailer.sent[1].raw.toString().replace(/\r\n\s+/g, " "); // unfold long headers
     expect(raw).toContain("Subject: Re: Quick question");
-    expect(raw).toContain(`In-Reply-To: ${first.body.rfc_message_id}`);
+    const firstMsg = (await h.call("GET", `/v0/inboxes/amy@acme.io/messages/${first.body.message_id}`, { key })).body;
+    expect(raw).toContain(`In-Reply-To: ${firstMsg.rfc_message_id}`);
 
     const fresh = await h.call("POST", "/v0/inboxes/amy@acme.io/messages/send", { key, body: { to: "lead@x.com", subject: "Other", text: "x" } });
     expect(fresh.body.thread_id).not.toBe(first.body.thread_id);
@@ -127,7 +128,8 @@ describe("threads", () => {
     expect((await h.call("GET", "/v0/threads?inbox_id=cat@warm.io", { key })).body.count).toBe(1);
 
     // l1 replies to thread A
-    const raw = await h.composeInbound({ from: "l1@x.com", to: ["amy@acme.io"], subject: "Re: A", text: "sounds good", inReplyTo: a.body.rfc_message_id, references: [a.body.rfc_message_id] });
+    const aRfc = (await h.call("GET", `/v0/inboxes/amy@acme.io/messages/${a.body.message_id}`, { key })).body.rfc_message_id;
+    const raw = await h.composeInbound({ from: "l1@x.com", to: ["amy@acme.io"], subject: "Re: A", text: "sounds good", inReplyTo: aRfc, references: [aRfc] });
     await h.inbound(raw, ["amy@acme.io"]);
     expect(ids(await h.call("GET", "/v0/threads?replied=true", { key }))).toEqual([a.body.thread_id]);
     expect((await h.call("GET", "/v0/threads?replied=false&domain=acme.io", { key })).body.threads.map((t: any) => t.thread_id)).toEqual([b.body.thread_id]);
@@ -161,7 +163,7 @@ describe("per-domain reputation", () => {
     for (let m = 0; m < 4; m++) {
       const to = Array.from({ length: 50 }, (_, i) => `r${m}-${i}-${inbox.split("@")[1]}@lead.test`);
       const r = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to, text: "hi" } });
-      expect(r.status).toBe(200);
+      expect(r.status).toBe(202);
     }
   }
 
@@ -193,7 +195,7 @@ describe("per-domain reputation", () => {
       expect((await h.call("GET", `/v0/domains/${a.domain_id}/reputation`, { key })).body).toMatchObject({ status: "warning", level: e.level });
     }
     // Still sending at 4.5%
-    expect((await h.call("POST", "/v0/inboxes/x@a.io/messages/send", { key, body: { to: "fresh0@lead.test", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", "/v0/inboxes/x@a.io/messages/send", { key, body: { to: "fresh0@lead.test", text: "hi" } })).status).toBe(202);
 
     // Re-delivery of a duplicate SES event does not alert again
     const before = alerts().length;
@@ -212,7 +214,7 @@ describe("per-domain reputation", () => {
     const blocked = await h.call("POST", "/v0/inboxes/x@a.io/messages/send", { key, body: { to: "new@lead.test", text: "hi" } });
     expect(blocked.status).toBe(403);
     expect(blocked.body.code).toBe("domain_suspended");
-    expect((await h.call("POST", "/v0/inboxes/y@b.io/messages/send", { key, body: { to: "new@lead.test", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", "/v0/inboxes/y@b.io/messages/send", { key, body: { to: "new@lead.test", text: "hi" } })).status).toBe(202);
     const inboundRaw = await h.composeInbound({ from: "l@x.com", to: ["x@a.io"], subject: "still receiving", text: "hi" });
     expect((await h.inbound(inboundRaw, ["x@a.io"])).stored).toBe(1);
     expect((await h.call("GET", "/v0/organizations", { key })).body.suspended_at).toBeNull();
@@ -222,7 +224,7 @@ describe("per-domain reputation", () => {
     // Operator lifts the suspension later on; counting starts afresh
     h.advance(60_000);
     expect((await h.call("POST", `/admin/domains/${a.domain_id}/unsuspend`, { headers: admin })).status).toBe(200);
-    expect((await h.call("POST", "/v0/inboxes/x@a.io/messages/send", { key, body: { to: "new2@lead.test", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", "/v0/inboxes/x@a.io/messages/send", { key, body: { to: "new2@lead.test", text: "hi" } })).status).toBe(202);
     expect((await h.call("GET", `/v0/domains/${a.domain_id}/reputation`, { key })).body).toMatchObject({ status: "ok", sent: 1, bounced: 0 });
     void orgId;
   });
@@ -248,7 +250,7 @@ describe("per-domain reputation", () => {
     for (let i = 0; i < 4; i++) await h.call("POST", "/v0/inboxes/x@tiny.io/messages/send", { key, body: { to: `t${i}@lead.test`, text: "hi" } });
     for (let i = 0; i < 4; i++) await bounce(i, `t${i}@lead.test`); // 100% but only 4 sent (< min 20)
     expect(alerts()).toHaveLength(0);
-    expect((await h.call("POST", "/v0/inboxes/x@tiny.io/messages/send", { key, body: { to: "ok@lead.test", text: "hi" } })).status).toBe(200);
+    expect((await h.call("POST", "/v0/inboxes/x@tiny.io/messages/send", { key, body: { to: "ok@lead.test", text: "hi" } })).status).toBe(202);
   });
 });
 

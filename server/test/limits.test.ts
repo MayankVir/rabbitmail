@@ -1,3 +1,4 @@
+import { createSender } from "../src/domain/sendQueue";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ADMIN, harness, type Harness } from "./helpers";
 import { DEFAULT_PLANS } from "../src/lib/services";
@@ -61,23 +62,28 @@ describe("configurable plan limits", () => {
 });
 
 describe("send rate per second", () => {
-  it("refuses sends above the plan's emails per second, with Retry-After, and recovers", async () => {
+  it("queues sends above the plan's emails per second and paces them out, instead of refusing", async () => {
     await patch({ startup: { sendPerSecond: 2 } });
     const { key } = await h.newOrg("Rate", "startup");
     const inbox = (await h.call("POST", "/v0/inboxes", { key, body: { username: "rate" } })).body.inbox_id as string;
-    const send = (n: number) =>
-      h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: `lead${n}@example.com`, subject: "Hi", text: "Hello" } });
-
-    expect((await send(1)).status).toBe(200);
-    expect((await send(2)).status).toBe(200);
-    const third = await send(3);
-    expect(third.status).toBe(429);
-    expect(third.body.code).toBe("send_rate_exceeded");
-    expect(Number(third.headers["retry-after"])).toBeGreaterThanOrEqual(1);
-    expect(h.mailer.sent).toHaveLength(2); // the refused message never reached SES
-
-    h.advance(1100);
-    expect((await send(3)).status).toBe(200);
+    h.autoSend = false;
+    for (let n = 0; n < 5; n++) {
+      const r = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: `lead${n}@example.com`, subject: "Hi", text: "Hello" } });
+      expect(r.status).toBe(202);
+      expect(r.body.status).toBe("queued");
+    }
+    const sender = createSender(h.s, { rate: 10 });
+    const step = async () => {
+      await sender.tick();
+      await sender.settle();
+      return h.mailer.sent.length;
+    };
+    expect(await step()).toBe(2); // two this second
+    expect(await step()).toBe(2); // still the same second
+    h.advance(1000);
+    expect(await step()).toBe(4);
+    h.advance(1000);
+    expect(await step()).toBe(5);
   });
 
   it("does not limit a plan with no per-second cap", async () => {
@@ -85,7 +91,7 @@ describe("send rate per second", () => {
     const inbox = (await h.call("POST", "/v0/inboxes", { key, body: { username: "fast" } })).body.inbox_id as string;
     for (let i = 0; i < 15; i++) {
       const r = await h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: `x${i}@example.com`, subject: "Hi", text: "Hello" } });
-      expect(r.status).toBe(200);
+      expect(r.status).toBe(202);
     }
   });
 });

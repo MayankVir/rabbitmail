@@ -198,7 +198,9 @@ export const TOOLS: ToolDef[] = [
     name: "send_message",
     description:
       "Send an email from an inbox. Without thread_id a new thread is created; with thread_id the message is added to that " +
-      "existing thread as a follow-up (it threads correctly in the recipient's mail client).",
+      "existing thread as a follow-up (it threads correctly in the recipient's mail client). The message is queued and sent " +
+      "within seconds (status \"queued\"); its status changes to \"sent\", or \"failed\" if it could not be sent, and the " +
+      "message.sent / message.failed webhooks report the same.",
     method: "POST",
     path: "/v0/inboxes/{inbox_id}/messages/send",
     properties: {

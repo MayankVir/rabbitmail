@@ -10,6 +10,7 @@ import { buildMime } from "../src/domain/mime";
 import { checkPendingDomains } from "../src/domain/domains";
 import { processInbound, type InboundEnvelope } from "../src/inbound/process";
 import { drainBackground } from "../src/lib/background";
+import { drainSendQueue } from "../src/domain/sendQueue";
 
 export const ADMIN = "test-admin-token-0123456789";
 export const SHARED = "agents.rabbitmail.test";
@@ -33,6 +34,10 @@ export interface Harness {
   webhookStatus: { code: number };
   clock: { t: number };
   advance(ms: number): void;
+  /** Send everything in the send queue after each call (default true), as a running sender would. */
+  autoSend: boolean;
+  /** Send what is due in the send queue now (rates ignored); returns how many were attempted. */
+  sendQueue(): Promise<number>;
   call(method: string, path: string, opts?: { key?: string; body?: unknown; headers?: Record<string, string> }): Promise<{ status: number; body: any; headers: Record<string, string> }>;
   newOrg(name?: string, plan?: string): Promise<{ orgId: string; key: string }>;
   inbound(raw: Buffer, recipients: string[], verdicts?: Partial<InboundEnvelope["verdicts"]>): Promise<any>;
@@ -100,14 +105,20 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
   };
 
   const router = buildRouter();
+  let autoSend = true;
   const call: Harness["call"] = async (method, path, o = {}) => {
     const [p, qs] = path.split("?");
     const query = Object.fromEntries(new URLSearchParams(qs ?? ""));
     const headers: Record<string, string> = { ...(o.headers ?? {}) };
     if (o.key) headers.authorization = `Bearer ${o.key}`;
     const res = await router.handle(s, { method, path: p, query, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }, ADMIN);
-    // Background work (event publishing) runs after the response; tests look at its results.
+    // Background work (event publishing, the send queue) runs after the response; tests look at its results.
     await drainBackground(s);
+    if (autoSend) {
+      // A test that breaks the database on purpose must still get its answer.
+      await drainSendQueue(s).catch(() => undefined);
+      await drainBackground(s);
+    }
     let body: any = res.body;
     try {
       body = res.body ? JSON.parse(res.body) : null;
@@ -123,9 +134,21 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
   dns.mx.set(SHARED, [{ exchange: "inbound-smtp.ap-south-1.amazonaws.com", priority: 10 }]);
   await checkPendingDomains(s);
 
-  return {
+  const sendQueue = async () => {
+    const n = await drainSendQueue(s);
+    await drainBackground(s);
+    return n;
+  };
+  const h: Harness = {
     s, mailer, blob, bus, dns, ws, limiter, webhookCalls, webhookStatus, clock,
     advance: (ms) => (clock.t += ms),
+    get autoSend() {
+      return autoSend;
+    },
+    set autoSend(v: boolean) {
+      autoSend = v;
+    },
+    sendQueue,
     call,
     async newOrg(name = "Acme", plan = "startup") {
       const r = await call("POST", "/admin/organizations", { headers: { authorization: `Bearer ${ADMIN}` }, body: { name, plan } });
@@ -156,6 +179,7 @@ export async function harness(opts: { plans?: typeof DEFAULT_PLANS } = {}): Prom
     },
     close: () => pg.close(),
   };
+  return h;
 }
 
 /** Bare SES config-set event, as it arrives inside the EventBridge envelope. */

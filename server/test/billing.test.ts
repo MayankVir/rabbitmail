@@ -277,7 +277,7 @@ describe("storage limit", () => {
     const { key, orgId } = await h.newOrg("Full", "free");
     const inbox = (await h.call("POST", "/v0/inboxes", { key, body: { username: "full" } })).body.inbox_id as string;
     const send = () => h.call("POST", `/v0/inboxes/${inbox}/messages/send`, { key, body: { to: "x@example.com", subject: "Hi", text: "Hello" } });
-    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(202);
     await h.s.db.exec(
       "INSERT INTO usage_snapshots (scope_type, scope_id, metric, value, taken_at) VALUES ('org', $1::uuid, 'storage_bytes', $2::bigint, $3::timestamptz)",
       [orgId, 4 * 1024 ** 3, new Date(h.clock.t)],

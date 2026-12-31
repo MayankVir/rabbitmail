@@ -44,6 +44,7 @@ import { deleteThread, getThread, getThreadAttachment, listThreads, updateThread
 import { createDraft, deleteDraft, getDraft, listDrafts, sendDraft, updateDraft } from "../domain/drafts";
 import { createWebhook, deleteWebhook, getWebhook, listDeliveries, listWebhooks, updateWebhook } from "../domain/webhooks";
 import { createEntry, deleteEntry, deleteSuppression, listEntries, listSuppressions } from "../domain/lists";
+import { listDeadLetters, replayDeadLetters, sendQueueStats } from "../domain/sendQueue";
 import { listActivity, queryEvents, queryRates, querySummary, queryUsage, resolveScope } from "../domain/metrics";
 import { withIdempotency } from "../domain/idempotency";
 import { authForOrg } from "../domain/internalAuth";
@@ -169,11 +170,12 @@ const metricsArgs = (q: Ctx["query"]) => ({
 });
 
 /** Sends honor the Idempotency-Key header. */
+/** Sends: 202 when the message was queued, 200 when it went out during the request (console sends). */
 const idem = (c: Ctx, run: () => Promise<unknown>) =>
-  withIdempotency(c.s, c.auth.orgId, c.req.headers["idempotency-key"], `${c.req.method} ${c.req.path} ${c.req.body ?? ""}`, async () => ({
-    status: 200,
-    body: await run(),
-  }));
+  withIdempotency(c.s, c.auth.orgId, c.req.headers["idempotency-key"], `${c.req.method} ${c.req.path} ${c.req.body ?? ""}`, async () => {
+    const body = await run();
+    return { status: (body as { status?: string } | null)?.status === "queued" ? 202 : 200, body };
+  });
 
 function metricsRoutes(r: Router, prefix: string, scope: (c: Ctx) => { podId?: string; inbox?: string }) {
   r.get(`${prefix}/metrics/events`, async (c) =>
@@ -253,6 +255,20 @@ export function buildRouter(): Router {
   r.admin("GET", "/admin/limits", async (c) => listLimits(c.s));
   r.admin("PATCH", "/admin/limits", async (c) => updateLimits(c.s, c.json));
   // What the database connections are doing: slow statements, pool use, running queries. See lib/dbstats.ts.
+  r.admin("GET", "/admin/send-queue", async (c) => sendQueueStats(c.s));
+  r.admin("GET", "/admin/send-dead-letters", async (c) =>
+    listDeadLetters(c.s, {
+      org_id: c.query.org_id,
+      error_code: c.query.error_code,
+      include_replayed: c.query.include_replayed === "true",
+      limit: c.query.limit ? Number(c.query.limit) : undefined,
+    }),
+  );
+  r.admin("POST", "/admin/send-dead-letters/replay", async (c) => {
+    const b = (c.json ?? {}) as { org_id?: string; error_code?: string };
+    return replayDeadLetters(c.s, { org_id: b.org_id, error_code: b.error_code });
+  });
+  r.admin("POST", "/admin/send-dead-letters/:id/replay", async (c) => replayDeadLetters(c.s, { id: c.params.id }));
   r.admin("GET", "/admin/db/activity", async (c) => dbActivity({ top: Number(c.query.top) || undefined }));
   r.admin("POST", "/admin/db/query-stats", async () => enableStatementStats());
   r.admin("GET", "/admin/billing", async (c) => adminBilling(c.s));

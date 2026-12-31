@@ -24,7 +24,7 @@ rabbitmail/
 
 | Flow | Path |
 |---|---|
-| Send | API → policy checks (scope, suspension, plan quota, allow/block lists, suppression, Idempotency-Key) → MIME → S3 → SES v2 `SendEmail` with config set + tags → `message.sent` |
+| Send | API → policy checks (scope, suspension, plan quota, allow/block lists, suppression, Idempotency-Key) → MIME → S3 → message saved as `queued` + `send_queue` row → `202 queued`. The sender (worker) sends at `RM_SEND_RATE` recipients/s overall and each plan's `sendPerSecond`, immediate mail first → SES v2 `SendEmail` with config set + tags → `message.sent`. Temporary failures retry (9 attempts over ~55 min); permanent ones and the last retry go to `send_dead_letters` → `message.failed` (replay: `POST /admin/send-dead-letters/{id}/replay`). Console sends are sent during the request and answer `200` |
 | Delivery events | SES config set → default EventBridge bus → SQS → worker → delivered / bounced / complained / rejected / opened, suppression list, reputation guard |
 | Receive | MX → `inbound-smtp.<region>.amazonaws.com` → catch-all receipt rule → S3 + SNS → SQS → worker: drop viruses and DMARC-enforced failures, label spam / unauthenticated, route `user+tag@` to inboxes, thread on In-Reply-To/References, extract reply text |
 | Events | Transactional outbox in Postgres → custom EventBridge bus → SQS → fan-out to webhooks (Standard Webhooks / Svix-compatible signatures, retries at 5s, 5m, 30m, 2h, 5h, 10h, 10h) and WebSockets |
