@@ -85,6 +85,13 @@ async function sendUsage(s: Services, orgId: string, withMonth: boolean): Promis
   return value;
 }
 
+export function suppressionsFor(db: Db, orgId: string, recipients: string[]) {
+  return db.query<{ address: string; reason: string }>(
+    "SELECT address, reason FROM suppressions WHERE org_id = $1::uuid AND address = ANY($2::text[])",
+    [orgId, recipients],
+  );
+}
+
 /** Count a send against the cached totals (the event row is the durable record). */
 export function countSend(s: Services, orgId: string, n: number) {
   const hit = peek<{ day: number; month: number; withMonth: boolean }>(s, `sendusage:${orgId}`);
@@ -103,7 +110,13 @@ export function rejectedByLists(addresses: string[], entries: ListEntry[]): stri
   );
 }
 
-export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: InboxRow, recipients: string[]) {
+/** For a batch: recipients already taken by earlier messages of it, and suppressions read once for all. */
+export interface BatchPolicy {
+  pendingRecipients: number;
+  suppressed: Map<string, string>;
+}
+
+export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: InboxRow, recipients: string[], batch?: BatchPolicy) {
   if (inbox.suspended_at) {
     throw forbidden("inbox_suspended", "Message rejected: this inbox has been suspended", "Contact support.");
   }
@@ -130,10 +143,9 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
     });
   }
 
-  const suppressed = await db.query<{ address: string; reason: string }>(
-    "SELECT address, reason FROM suppressions WHERE org_id = $1::uuid AND address = ANY($2::text[])",
-    [a.orgId, recipients],
-  );
+  const suppressed = batch
+    ? recipients.filter((r) => batch.suppressed.has(r)).map((address) => ({ address, reason: batch.suppressed.get(address)! }))
+    : await suppressionsFor(db, a.orgId, recipients);
   if (suppressed.length) {
     throw forbidden(
       "recipient_suppressed",
@@ -146,7 +158,7 @@ export async function checkSendPolicy(s: Services, db: Db, a: Auth, inbox: Inbox
   const plan = planOf(s, a.org);
   if (plan.dailySend !== null || plan.monthlySend !== null) {
     const usage = await sendUsage(s, a.orgId, plan.monthlySend !== null);
-    const n = recipients.length;
+    const n = recipients.length + (batch?.pendingRecipients ?? 0);
     if (plan.dailySend !== null && usage!.day + n > plan.dailySend) {
       throw forbidden("send_limit_exceeded", `Daily send limit of ${plan.dailySend} emails reached`, "Wait, or upgrade your plan on the Billing page.", {
         limit: plan.dailySend,

@@ -90,6 +90,14 @@ export async function priorityFor(s: Services, orgId: string, consoleUser: boole
   return (r?.n ?? 0) < 3 ? PRIORITY_IMMEDIATE : PRIORITY_BULK;
 }
 
+/** Priorities for n sends of one batch: the first few are immediate while the org's queue is short. */
+export async function batchPriorities(s: Services, orgId: string, n: number): Promise<number[]> {
+  if (!n) return [];
+  const r = await s.db.one<{ n: number }>("SELECT count(*)::int AS n FROM (SELECT 1 FROM send_queue WHERE org_id = $1::uuid LIMIT 3) x", [orgId]);
+  const waiting = r?.n ?? 0;
+  return Array.from({ length: n }, (_, i) => (waiting + i < 3 ? PRIORITY_IMMEDIATE : PRIORITY_BULK));
+}
+
 /** Recipients waiting in the queue: counted with sent mail against daily and monthly quotas. */
 export async function queuedRecipients(s: Services, orgId: string) {
   const r = await s.db.one<{ n: number }>(

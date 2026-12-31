@@ -86,6 +86,7 @@ All routes take `Authorization: Bearer rm_…`. Keys can be scoped to the org, a
 |---|---|
 | Inboxes | `GET/POST /v0/inboxes`, `GET/PATCH/DELETE /v0/inboxes/{address}` |
 | Send | `POST /v0/inboxes/{address}/messages/send` (Idempotency-Key supported) |
+| Send several | `POST /v0/messages/send-batch`: up to 100 messages (new, `thread_id` follow-ups, `reply_to_message_id` replies), each checked on its own, all saved in one transaction; MCP `send_messages_batch` |
 | Reply / forward | `POST …/messages/{id}/reply`, `/reply-all`, `/forward` |
 | Read | `GET …/messages`, `…/messages/{id}`, `…/messages/{id}/raw`, `…/attachments/{id}`, `…/messages/search?q=` |
 | Threads | `GET /v0/threads`, `GET/PATCH/DELETE /v0/threads/{id}`, per inbox under `/v0/inboxes/{address}/threads` |
@@ -125,7 +126,7 @@ scheduling live there). It adds these on top of the AgentMail-style API:
 - **MCP server.** `POST /mcp` speaks MCP (Streamable HTTP, stateless) with the same
   `Authorization: Bearer rm_…` key, so pod and inbox scoping apply. Tools: `add_domain`,
   `add_domains_bulk`, `list_domains`, `get_domain`, `verify_domain`, `get_domain_reputation`,
-  `delete_domain`, `list_inboxes`, `get_inbox`, `create_inbox`, `delete_inbox`, `send_message`,
+  `delete_domain`, `list_inboxes`, `get_inbox`, `create_inbox`, `delete_inbox`, `send_message`, `send_messages_batch`,
   `reply_to_message`, `list_messages`, `get_message`, `list_threads`, `get_thread`, `create_pod`,
   `list_pods`, `get_rates`, `list_suppressions`, `create_webhook`, `list_webhooks`, `delete_webhook`.
   Client config: `{"url": "https://<api>/mcp", "headers": {"Authorization": "Bearer rm_…"}}`.

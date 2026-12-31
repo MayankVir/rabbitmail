@@ -202,7 +202,7 @@ export const TOOLS: ToolDef[] = [
       "Send an email from an inbox. Without thread_id a new thread is created; with thread_id the message is added to that " +
       "existing thread as a follow-up (it threads correctly in the recipient's mail client). The message is queued and sent " +
       "within seconds (status \"queued\"); its status changes to \"sent\", or \"failed\" if it could not be sent, and the " +
-      "message.sent / message.failed webhooks report the same.",
+      "message.sent / message.failed webhooks report the same. For more than a few messages use send_messages_batch.",
     method: "POST",
     path: "/v0/inboxes/{inbox_id}/messages/send",
     properties: {
@@ -213,6 +213,40 @@ export const TOOLS: ToolDef[] = [
       ...IDEMPOTENCY,
     },
     required: ["inbox_id", "to"],
+  },
+  {
+    name: "send_messages_batch",
+    description:
+      "Send up to 100 emails in one call: new emails and replies, each from its own inbox. Use this instead of many " +
+      "send_message / reply_to_message calls when sending or replying to many leads at once: the whole batch is checked and saved in one " +
+      "database write, then queued and sent at the account's sending rate. Each message is checked on its own: the result " +
+      "lists every message by index as \"queued\" (with message_id and thread_id) or \"rejected\" (with the error, e.g. a " +
+      "suppressed recipient); rejected ones were not saved and the rest are unaffected. If the call itself fails (e.g. " +
+      "service_unavailable with retryable: true), nothing was saved: repeat it with the same idempotency_key.",
+    method: "POST",
+    path: "/v0/messages/send-batch",
+    properties: {
+      messages: {
+        type: "array",
+        minItems: 1,
+        maxItems: 100,
+        description: "The messages (at most 100, 40 MB of content together).",
+        items: {
+          type: "object",
+          properties: {
+            inbox_id: str("Sending inbox email address"),
+            reply_to_message_id: str("Reply to this message (in its thread). Recipients default to its sender"),
+            reply_all: bool("With reply_to_message_id: reply to everyone"),
+            thread_id: str("New email into this existing thread of the inbox (not with reply_to_message_id)"),
+            subject: str("Subject (new emails; replies use 'Re: <subject>')"),
+            ...MESSAGE_BODY,
+          },
+          required: ["inbox_id"],
+        },
+      },
+      ...IDEMPOTENCY,
+    },
+    required: ["messages"],
   },
   {
     name: "reply_to_message",

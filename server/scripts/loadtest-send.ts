@@ -4,7 +4,7 @@
  *   RM_API_URL=https://api.rabbitmail.cc \
  *   RM_API_KEY=rm_...            # a key of the org to test with (its own org only)
  *   RM_ADMIN_TOKEN=...           # optional: adds database numbers from /admin/db/activity
- *   npm run loadtest:send -- --inbox you@yourdomain.com --rate 10 --seconds 60 [--burst 300]
+ *   npm run loadtest:send -- --inbox you@yourdomain.com --rate 10 --seconds 60 [--burst 300] [--batch 50]
  *
  * Mail goes to the SES mailbox simulator (success@simulator.amazonses.com) unless --to is given:
  * SES accepts it and reports it delivered, but nobody receives it and reputation is not affected.
@@ -12,7 +12,8 @@
  * Sends are fired on a fixed schedule whether or not earlier ones have answered (like real clients),
  * so a slow API shows up as rising latency and errors, not as a slower test. --burst N also fires N
  * at once at the start. Sends are queued (202) and paced out by the send queue; the test then waits
- * for the queue to empty and checks every accepted message's final status.
+ * for the queue to empty and checks every accepted message's final status. --batch N sends through
+ * POST /v0/messages/send-batch, N messages per request (as the send_messages_batch MCP tool does).
  */
 const args = Object.fromEntries(
   process.argv.slice(2).reduce<[string, string][]>((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -26,6 +27,8 @@ const seconds = Number(args.seconds ?? 30);
 const to = args.to ?? "success@simulator.amazonses.com";
 const timeoutMs = Number(args.timeout ?? 30_000);
 const burst = Number(args.burst ?? 0);
+/** --batch N: send through POST /v0/messages/send-batch, N messages per request. */
+const batchSize = Math.max(1, Math.min(100, Number(args.batch ?? 1)));
 
 if (!key || !inbox || !(rate > 0) || !(seconds > 0)) {
   console.error("Set RM_API_KEY and pass --inbox <address> [--rate 5] [--seconds 30] [--to address]. See the top of this file.");
@@ -55,7 +58,7 @@ async function sendOne(i: number) {
     const r = await fetch(`${api}/v0/inboxes/${encodeURIComponent(inbox)}/messages/send`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ to, subject: `Load test ${new Date().toISOString()} #${i}`, text: `Load test message ${i}.`, labels: ["loadtest"] }),
+      body: JSON.stringify(message(i)),
       signal: AbortSignal.timeout(timeoutMs),
     });
     const body: any = await r.json().catch(() => ({}));
@@ -65,21 +68,52 @@ async function sendOne(i: number) {
   }
 }
 
+const message = (i: number) => ({ to, subject: `Load test ${new Date().toISOString()} #${i}`, text: `Load test message ${i}.`, labels: ["loadtest"] });
+
+/** One send-batch request; every message in it gets a result row. */
+async function sendMany(first: number, n: number) {
+  const t0 = performance.now();
+  try {
+    const r = await fetch(`${api}/v0/messages/send-batch`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ messages: Array.from({ length: n }, (_, k) => ({ inbox_id: inbox, ...message(first + k) })) }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body: any = await r.json().catch(() => ({}));
+    const ms = performance.now() - t0;
+    if (!r.ok) {
+      for (let k = 0; k < n; k++) results.push({ ms, status: r.status, code: [body?.code, body?.reason].filter(Boolean).join(":") });
+      return;
+    }
+    for (const x of body.results ?? []) {
+      results.push(x.status === "queued" ? { ms, status: 202, id: x.message_id } : { ms, status: 422, code: x.error?.code });
+    }
+  } catch (e: any) {
+    for (let k = 0; k < n; k++) results.push({ ms: performance.now() - t0, status: 0, code: e?.name === "TimeoutError" ? "client_timeout" : "network_error" });
+  }
+}
+
 const pct = (xs: number[], p: number) => (xs.length ? xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))] : 0);
 
 async function main() {
   const total = Math.round(rate * seconds);
-  console.log(`Sending ${burst ? `${burst} at once, then ` : ""}${total} emails from ${inbox} to ${to} at ${rate}/s for ${seconds}s via ${api}`);
+  console.log(
+    `Sending ${burst ? `${burst} at once, then ` : ""}${total} emails from ${inbox} to ${to} at ${rate}/s for ${seconds}s via ${api}` +
+      (batchSize > 1 ? `, ${batchSize} per send-batch request` : ""),
+  );
   const before = await dbActivity();
   const started = performance.now();
   const inflight: Promise<void>[] = [];
-  for (let b = 0; b < burst; b++) inflight.push(sendOne(total + b + 1));
-  for (let i = 0; i < total; i++) {
+  for (let b = 0; b < burst; b += batchSize) {
+    inflight.push(batchSize > 1 ? sendMany(total + b + 1, Math.min(batchSize, burst - b)) : sendOne(total + b + 1));
+  }
+  for (let i = 0; i < total; i += batchSize) {
     const due = started + (i * 1000) / rate;
     const wait = due - performance.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    inflight.push(sendOne(i + 1));
-    if ((i + 1) % Math.max(1, Math.round(rate * 10)) === 0) {
+    inflight.push(batchSize > 1 ? sendMany(i + 1, Math.min(batchSize, total - i)) : sendOne(i + 1));
+    if (batchSize === 1 && (i + 1) % Math.max(1, Math.round(rate * 10)) === 0) {
       console.log(`  ${i + 1 + burst}/${total + burst} fired, ${results.length} answered, ${results.filter(accepted).length} accepted`);
     }
   }
@@ -119,9 +153,16 @@ async function main() {
   for (let i = 0; i < ids.length; i += 10) {
     await Promise.all(
       ids.slice(i, i + 10).map(async (id) => {
-        const m: any = await fetch(`${api}/v0/inboxes/${encodeURIComponent(inbox)}/messages/${id}`, { headers: { authorization: `Bearer ${key}` } })
-          .then((r) => r.json())
-          .catch(() => ({}));
+        let m: any = {};
+        for (let tries = 0; tries < 5; tries++) {
+          const r = await fetch(`${api}/v0/inboxes/${encodeURIComponent(inbox)}/messages/${id}`, { headers: { authorization: `Bearer ${key}` } }).catch(() => null);
+          if (r?.status === 429) {
+            await new Promise((done) => setTimeout(done, 1000 * Number(r.headers.get("retry-after") ?? 1)));
+            continue;
+          }
+          m = (await r?.json().catch(() => ({}))) ?? {};
+          break;
+        }
         statuses.set(m.status ?? "unknown", (statuses.get(m.status ?? "unknown") ?? 0) + 1);
       }),
     );

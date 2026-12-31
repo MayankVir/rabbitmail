@@ -19,7 +19,9 @@ Every call except `GET /health` needs an API key. The key is shown once, when it
 
 A send that is repeated with the same `Idempotency-Key` and the same body returns the first response and does not send again. The same key with a different body is rejected. The key is forgotten after 24 hours. A `429` or a `5xx` frees the key so the same request can be retried.
 
-When the server is over its request limit it responds `429` and sets `Retry-After` to a number of seconds. Wait that long, then send the same request again. Sends have their own per-second limit, set by your plan (see Limits). Over it, the API returns `429` with `code: "send_rate_exceeded"` and `Retry-After`, and nothing is sent or queued. Behind that, a platform-wide send rate is shared by all customers. Above it, the API also returns `429`.
+When the server is over its request limit it responds `429` and sets `Retry-After` to a number of seconds. Wait that long, then send the same request again.
+
+Sends are queued. The API saves the message and answers `202` with `"status": "queued"`. The message then goes out within seconds, at your plan's per-second rate (see Limits) and a platform-wide rate shared by all customers. Sending faster than that is not an error: messages wait their turn. A message's `status` becomes `sent`, or `failed` if it could not be sent after retries, and the `message.sent` and `message.failed` webhooks report the same. `rfc_message_id` is set once the message is sent. If the API is too busy to save a send, it answers `429` or `503` with `Retry-After`. Nothing was saved, so repeat the same request.
 
 ## REST
 
@@ -116,7 +118,26 @@ curl -sS https://api.rabbitmail.cc/v0/inboxes/jane@mail.example.com/messages/sen
   }'
 ```
 
-`thread_id` sets `In-Reply-To` and a `Re:` subject. One request sends one message, to at most 50 recipients. There is no bulk-send endpoint.
+`thread_id` sets `In-Reply-To` and a `Re:` subject. A message has at most 50 recipients.
+
+### Send several messages in one request
+
+`POST /v0/messages/send-batch` takes up to 100 messages, 40 MB of content in total. Each message names its own `inbox_id`. It can be a new email, a follow-up (`thread_id`), or a reply (`reply_to_message_id`, optionally with `reply_all`). The other fields are the same as for a single send.
+
+```bash
+curl -sS https://api.rabbitmail.cc/v0/messages/send-batch \
+  -H "Authorization: Bearer $RABBITMAIL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: replies-2026-12-31-run-1" \
+  -d '{
+    "messages": [
+      { "inbox_id": "jane@mail.example.com", "to": ["ada@example.com"], "subject": "Hello", "text": "Hi Ada" },
+      { "inbox_id": "sam@mail.example.com", "reply_to_message_id": "MESSAGE_ID", "text": "Thanks, Thursday works." }
+    ]
+  }'
+```
+
+Each message is checked on its own. The response (`202`) lists every message by `index`, either `"queued"` with its `message_id` and `thread_id`, or `"rejected"` with the `error` (for example a suppressed recipient or an unknown inbox). Rejected messages were not saved, and the others are not affected. The batch counts against your daily and monthly quota as a whole. Accepted messages are saved together, so a batch is either saved or not: if the request fails, nothing was saved and the same request can be repeated.
 
 ### Read replies
 
@@ -383,6 +404,7 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `delete_inbox` | `DELETE /v0/inboxes/{inbox_id}` |
 | `send_message` | `POST /v0/inboxes/{inbox_id}/messages/send` |
 | `reply_to_message` | `POST /v0/inboxes/{inbox_id}/messages/{message_id}/reply` |
+| `send_messages_batch` | `POST /v0/messages/send-batch` |
 | `list_messages` | `GET /v0/inboxes/{inbox_id}/messages` |
 | `get_message` | `GET /v0/inboxes/{inbox_id}/messages/{message_id}` |
 | `update_message` | `PATCH /v0/inboxes/{inbox_id}/messages/{message_id}` |
@@ -417,7 +439,7 @@ An API error is still a JSON-RPC result, with `isError: true`. The text is the R
 | `move_domain` | `POST /v0/domains/{domain_id}/move` |
 | `sync_metadata` | `POST /v0/metadata/sync` |
 
-`add_domain`, `add_domains_bulk`, `create_inbox`, `create_pod`, `send_message` and `reply_to_message` accept `metadata`. `list_threads` and `list_all_messages` accept `pod_id`, `campaign_id`, `lead_email` and a `metadata` object, which matches top-level keys exactly. `list_threads` also accepts `replied` and `followups`. See [Pods and metadata](#pods-and-metadata). The guide to give an agent is [the agent guide](metadata-for-agents.md).
+`add_domain`, `add_domains_bulk`, `create_inbox`, `create_pod`, `send_message`, `send_messages_batch` (per message) and `reply_to_message` accept `metadata`. `list_threads` and `list_all_messages` accept `pod_id`, `campaign_id`, `lead_email` and a `metadata` object, which matches top-level keys exactly. `list_threads` also accepts `replied` and `followups`. See [Pods and metadata](#pods-and-metadata). The guide to give an agent is [the agent guide](metadata-for-agents.md).
 
 `list_api_keys` returns the key id and prefix, never the secret. `rotate_api_key` returns a new secret once and the old secret stops working immediately.
 

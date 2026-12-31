@@ -1,4 +1,5 @@
 import type { Services } from "../lib/services";
+import type { Db } from "../lib/db";
 import { type Auth, assertCanSend, scopeFilter } from "./auth";
 import { ApiError, badRequest, isDbUnavailableError, notFound, unprocessable } from "../lib/errors";
 import { decodeCursor, encodeCursor, isUuid, uuid } from "../lib/ids";
@@ -6,9 +7,9 @@ import { canonicalRecipient, domainOf, formatMailbox, parseMailbox, toList, uniq
 import { addressList, labelList, parse, z } from "../lib/validate";
 import { findInbox, type InboxRow } from "./inboxes";
 import { buildMime, forwardSubject, htmlToText, makePreview, replySubject, SEARCH_TEXT_CHARS, type OutgoingAttachment } from "./mime";
-import { checkSendPolicy, countSend } from "./policy";
+import { checkSendPolicy, countSend, suppressionsFor } from "./policy";
 import { admitSend } from "../lib/admission";
-import { enqueueSend, priorityFor, sendNow, wakeSender, type Envelope } from "./sendQueue";
+import { batchPriorities, enqueueSend, priorityFor, sendNow, wakeSender, type Envelope } from "./sendQueue";
 import {
   appendMetadataFilters,
   derivedColumns,
@@ -437,7 +438,11 @@ const addrs = (v: string | string[] | undefined) => uniqueAddresses(toList(v).ma
 export async function sendMessage(s: Services, a: Auth, inboxKey: string, body: unknown) {
   const inbox = await findInbox(s, a, inboxKey);
   const input = parse(SendInput, body);
+  return deliver(s, a, inbox, await outgoingFromSend(s, inbox, input));
+}
 
+/** A send request as an Outgoing; with a thread_id, the thread's latest message is the parent. */
+async function outgoingFromSend(s: Services, inbox: InboxRow, input: z.infer<typeof SendInput>): Promise<Outgoing> {
   // With a thread_id the message joins that thread: it replies to the thread's latest message, so
   // recipients' mail clients thread it too. Without one, a new thread is created.
   let parent: MessageRow | undefined;
@@ -453,7 +458,7 @@ export async function sendMessage(s: Services, a: Auth, inboxKey: string, body: 
     if (!parent) throw notFound("Thread");
   }
 
-  return deliver(s, a, inbox, {
+  return {
     to: addrs(input.to),
     cc: addrs(input.cc),
     bcc: addrs(input.bcc),
@@ -467,13 +472,18 @@ export async function sendMessage(s: Services, a: Auth, inboxKey: string, body: 
     trackOpens: input.track_opens ?? false,
     parent,
     metadata: input.metadata,
-  });
+  };
 }
 
 export async function replyToMessage(s: Services, a: Auth, inboxKey: string, messageKey: string, body: unknown, forceReplyAll = false) {
   const parent = await findMessage(s, a, inboxKey, messageKey);
   const inbox = await findInbox(s, a, inboxKey);
   const input = parse(ReplyInput, body);
+  return deliver(s, a, inbox, outgoingFromReply(inbox, parent, input, forceReplyAll));
+}
+
+/** A reply as an Outgoing: recipients default to the parent's sender (and everyone, with reply_all). */
+function outgoingFromReply(inbox: InboxRow, parent: MessageRow, input: z.infer<typeof ReplyInput>, forceReplyAll = false): Outgoing {
   const self = inbox.address;
   const isSelf = (x: string) => canonicalRecipient(x) === self;
   const replyAll = forceReplyAll || input.reply_all === true;
@@ -488,7 +498,7 @@ export async function replyToMessage(s: Services, a: Auth, inboxKey: string, mes
     cc = uniqueAddresses(others).filter((x) => !isSelf(x) && !to.includes(x));
   }
   to = to.filter((x) => !isSelf(x) || parent.direction === "outbound");
-  return deliver(s, a, inbox, {
+  return {
     to,
     cc,
     bcc: addrs(input.bcc),
@@ -502,7 +512,136 @@ export async function replyToMessage(s: Services, a: Auth, inboxKey: string, mes
     trackOpens: input.track_opens ?? false,
     parent,
     metadata: input.metadata,
-  });
+  };
+}
+
+/* ------------------------------------------------------------- batches */
+
+export const SEND_BATCH_MAX = 100;
+/** Text, html and attachments of one batch together. */
+const SEND_BATCH_MAX_BYTES = 40 * 1024 * 1024;
+
+const BatchInput = z.object({
+  messages: z.array(z.record(z.string(), z.unknown())).min(1).max(SEND_BATCH_MAX),
+});
+
+type BatchResult =
+  | { index: number; status: "queued"; message_id: string; thread_id: string; pod_id: string | null; metadata: Metadata }
+  | { index: number; status: "rejected"; error: Record<string, unknown> };
+
+/**
+ * Send up to 100 messages in one request: new emails (optionally into an existing thread_id) and
+ * replies (reply_to_message_id), each from its own inbox_id. Each message is checked on its own; one
+ * that fails its checks is reported as rejected and the rest go ahead. All accepted messages are
+ * saved in one transaction, on one database connection, and queued for sending.
+ *
+ * The request fails as a whole only when the batch could not be saved at all (database trouble):
+ * nothing was saved, so it is safe to repeat (send an Idempotency-Key to be sure).
+ */
+export async function sendBatch(s: Services, a: Auth, body: unknown) {
+  assertCanSend(a);
+  const { messages } = parse(BatchInput, body);
+  const results: BatchResult[] = [];
+  const reject = (index: number, e: unknown) => {
+    if (!(e instanceof ApiError)) throw e;
+    results.push({ index, status: "rejected", error: e.toJSON() as Record<string, unknown> });
+  };
+
+  const release = await admitSend(s, a.orgId);
+  try {
+    // 1. Parse each message and resolve its inbox and parent (inboxes looked up once each).
+    const inboxes = new Map<string, Promise<InboxRow>>();
+    const inboxFor = (key: string) => {
+      const k = decodeURIComponent(key).toLowerCase();
+      let p = inboxes.get(k);
+      if (!p) {
+        p = findInbox(s, a, key);
+        p.catch(() => undefined);
+        inboxes.set(k, p);
+      }
+      return p;
+    };
+    type Item = { index: number; inbox: InboxRow; out: Outgoing; recipients: string[] };
+    const items: Item[] = [];
+    let bytes = 0;
+    for (const [index, raw] of messages.entries()) {
+      try {
+        const { inbox_id, reply_to_message_id, ...rest } = raw;
+        if (typeof inbox_id !== "string" || !inbox_id) throw badRequest("inbox_id is required");
+        const inbox = await inboxFor(inbox_id);
+        let out: Outgoing;
+        if (reply_to_message_id !== undefined) {
+          if (typeof reply_to_message_id !== "string" || !reply_to_message_id) throw badRequest("reply_to_message_id must be a message id");
+          if (rest.thread_id !== undefined) throw badRequest("Give thread_id or reply_to_message_id, not both");
+          const parent = await findMessage(s, a, inbox.id, reply_to_message_id);
+          out = outgoingFromReply(inbox, parent, parse(ReplyInput, rest));
+        } else {
+          out = await outgoingFromSend(s, inbox, parse(SendInput, rest));
+        }
+        const recipients = validateOutgoing(s, out);
+        bytes += (out.text?.length ?? 0) + (out.html?.length ?? 0) + out.attachments.reduce((n, x) => n + x.content.length, 0);
+        items.push({ index, inbox, out, recipients });
+      } catch (e) {
+        reject(index, e);
+      }
+    }
+    if (bytes > SEND_BATCH_MAX_BYTES) {
+      throw new ApiError(413, "batch_too_large", "The messages of one batch can hold at most 40 MB together", "Split the batch.");
+    }
+
+    // 2. Policy, in order, so the batch counts against the quota as a whole. Suppressions read once.
+    const suppressed = new Map(
+      (await suppressionsFor(s.db, a.orgId, uniqueAddresses(items.flatMap((x) => x.recipients)))).map((r) => [r.address, r.reason]),
+    );
+    const allowed: Item[] = [];
+    let pendingRecipients = 0;
+    for (const it of items) {
+      try {
+        await checkSendPolicy(s, s.db, a, it.inbox, it.recipients, { pendingRecipients, suppressed });
+        pendingRecipients += it.recipients.length;
+        allowed.push(it);
+      } catch (e) {
+        reject(it.index, e);
+      }
+    }
+
+    // 3. Build and store each message (a few at a time), then save them all in one transaction.
+    const priorities = await batchPriorities(s, a.orgId, allowed.length);
+    const prepared: { index: number; p: PreparedSend }[] = [];
+    try {
+      let next = 0;
+      let fatal: unknown = null;
+      await Promise.all(
+        Array.from({ length: Math.min(8, allowed.length) }, async () => {
+          while (!fatal && next < allowed.length) {
+            const k = next++;
+            const it = allowed[k];
+            try {
+              prepared.push({ index: it.index, p: await prepareSend(s, a, it.inbox, it.out, it.recipients, priorities[k]) });
+            } catch (e) {
+              if (e instanceof ApiError) reject(it.index, e);
+              else fatal = e; // the other workers stop; everything stored so far is removed below
+            }
+          }
+        }),
+      );
+      if (fatal) throw fatal;
+      prepared.sort((x, y) => x.index - y.index);
+      await saveSends(s, prepared.map((x) => x.p));
+    } catch (e) {
+      await s.blob.delete(prepared.flatMap((x) => x.p.blobKeys)).catch(() => undefined);
+      throw e;
+    }
+    for (const { index, p } of prepared) {
+      results.push({ index, status: "queued", message_id: p.id, thread_id: p.threadId, pod_id: p.podId, metadata: p.meta });
+    }
+    if (prepared.length) wakeSender();
+  } finally {
+    release();
+  }
+  results.sort((x, y) => x.index - y.index);
+  const queued = results.filter((r) => r.status === "queued").length;
+  return { status: queued ? ("queued" as const) : ("rejected" as const), queued, rejected: results.length - queued, results };
 }
 
 export async function forwardMessage(s: Services, a: Auth, inboxKey: string, messageKey: string, body: unknown) {
@@ -559,6 +698,20 @@ export async function forwardMessage(s: Services, a: Auth, inboxKey: string, mes
  */
 export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoing) {
   assertCanSend(a);
+  const recipients = validateOutgoing(s, out);
+
+  // Before any database work: wait while the database is busy, and for a slot when this org already
+  // has many sends being accepted. See lib/admission.ts.
+  const release = await admitSend(s, a.orgId);
+  try {
+    return await deliverAdmitted(s, a, inbox, out, recipients);
+  } finally {
+    release();
+  }
+}
+
+/** The checks that need no database: returns the unique recipients. */
+function validateOutgoing(s: Services, out: Outgoing): string[] {
   const recipients = uniqueAddresses([...out.to, ...out.cc, ...out.bcc]);
   if (!recipients.length) throw badRequest("At least one recipient (to, cc or bcc) is required");
   if (recipients.length > 50) throw badRequest("A message can have at most 50 recipients");
@@ -571,19 +724,59 @@ export async function deliver(s: Services, a: Auth, inbox: InboxRow, out: Outgoi
   if (attachBytes + (out.text?.length ?? 0) + (out.html?.length ?? 0) > s.config.maxMessageBytes) {
     throw new ApiError(413, "message_too_large", "Message exceeds 30 MB", "Send fewer or smaller attachments.");
   }
-
-  // Before any database work: refuse at once (429) when the database is failing, and wait for a slot
-  // when this org already has many sends being accepted. See lib/admission.ts.
-  const release = await admitSend(s, a.orgId);
-  try {
-    return await deliverAdmitted(s, a, inbox, out, recipients);
-  } finally {
-    release();
-  }
+  return recipients;
 }
 
 async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgoing, recipients: string[]) {
   await checkSendPolicy(s, s.db, a, inbox, recipients);
+  const consoleUser = !!a.user;
+  const p = await prepareSend(s, a, inbox, out, recipients, await priorityFor(s, inbox.org_id, consoleUser));
+  await saveSends(s, [p]);
+  const result = { message_id: p.id, thread_id: p.threadId, pod_id: p.podId, metadata: p.meta };
+  // The dashboard sends at once and shows the outcome, as before; everything else is answered now
+  // (202) and sent by the queue, at most RM_SEND_RATE recipients a second.
+  if (consoleUser) {
+    const r = await sendNow(s, p.id);
+    if (r.status === "sent") return { ...result, rfc_message_id: r.rfc_message_id, status: "sent" as const };
+  }
+  wakeSender();
+  return { ...result, rfc_message_id: null, status: "queued" as const };
+}
+
+/** A send that passed its checks, with its files stored: `write` saves it inside a transaction. */
+interface PreparedSend {
+  id: string;
+  threadId: string;
+  podId: string | null;
+  meta: Metadata;
+  orgId: string;
+  recipients: number;
+  blobKeys: string[];
+  write: (db: Db) => Promise<void>;
+}
+
+/**
+ * Save prepared sends in one transaction (one connection, however many messages), riding out a
+ * short database blip. If it cannot be saved, the stored files are removed and the error thrown:
+ * nothing was saved and nothing will be sent.
+ */
+async function saveSends(s: Services, sends: PreparedSend[]) {
+  if (!sends.length) return;
+  try {
+    await saveWithRetry(() =>
+      s.db.tx(async (db) => {
+        for (const p of sends) await p.write(db);
+      }),
+    );
+  } catch (e) {
+    await s.blob.delete(sends.flatMap((p) => p.blobKeys)).catch(() => undefined);
+    throw e;
+  }
+  for (const p of sends) countSend(s, p.orgId, p.recipients);
+}
+
+/** Policy already checked: build the MIME, store the files, and return how to save it. */
+async function prepareSend(s: Services, a: Auth, inbox: InboxRow, out: Outgoing, recipients: string[], priority: number): Promise<PreparedSend> {
   const parent = out.parent;
   // Pods are per thread: a source key in the metadata picks the thread's pod (never a conflict);
   // otherwise a reply stays in its thread's pod and a new thread takes the inbox's.
@@ -646,9 +839,6 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
     raw_key: `${prefix}/raw.eml`,
     inbox: { id: inbox.id, org_id: inbox.org_id, domain_id: inbox.domain_id, address: inbox.address },
   };
-  const consoleUser = !!a.user;
-  const priority = await priorityFor(s, inbox.org_id, consoleUser);
-
   const now = s.now();
   const labels = [...new Set([SYSTEM_LABEL_SENT, ...out.labels])].sort();
   const preview = makePreview(text);
@@ -656,8 +846,7 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
   // One transaction: the thread (new, or one more message), the message as 'queued', and its queue
   // row. Until the sender gets it out, the message's Message-ID is the one we generated; SES assigns
   // its own when it accepts the message, and both are kept (rfc_message_id / alt_message_id).
-  const save = () =>
-    s.db.tx(async (db) => {
+  const write = async (db: Db) => {
       if (isNewThread) {
         await db.exec(
           `INSERT INTO threads (id, org_id, pod_id, inbox_id, subject, preview, senders, recipients, labels, message_count,
@@ -712,25 +901,8 @@ async function deliverAdmitted(s: Services, a: Auth, inbox: InboxRow, out: Outgo
         );
       }
       await enqueueSend(s, db, { messageId: id, orgId: inbox.org_id, priority, envelope });
-    });
-  try {
-    await saveWithRetry(save);
-  } catch (e) {
-    // Nothing was saved and nothing was sent: remove the stored files and let the error answer.
-    await s.blob.delete(blobKeys).catch(() => undefined);
-    throw e;
-  }
-  countSend(s, inbox.org_id, recipients.length);
-
-  const result = { message_id: id, thread_id: threadId, pod_id: podId, metadata: meta };
-  // The dashboard sends at once and shows the outcome, as before; everything else is answered now
-  // (202) and sent by the queue, at most RM_SEND_RATE recipients a second.
-  if (consoleUser) {
-    const r = await sendNow(s, id);
-    if (r.status === "sent") return { ...result, rfc_message_id: r.rfc_message_id, status: "sent" as const };
-  }
-  wakeSender();
-  return { ...result, rfc_message_id: null, status: "queued" as const };
+  };
+  return { id, threadId, podId, meta, orgId: inbox.org_id, recipients: recipients.length, blobKeys, write };
 }
 
 /**

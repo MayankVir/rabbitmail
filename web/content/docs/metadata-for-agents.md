@@ -62,6 +62,7 @@ Add `metadata` to these calls:
 | Create an inbox | `create_inbox` | `POST /v0/inboxes` |
 | Send the first email or a follow-up | `send_message` (pass `thread_id` for a follow-up) | `POST /v0/inboxes/{inbox}/messages/send` |
 | Reply | `reply_to_message` | `POST /v0/inboxes/{inbox}/messages/{id}/reply` |
+| Many emails or replies at once (up to 100, each with its own `metadata`) | `send_messages_batch` | `POST /v0/messages/send-batch` |
 
 - The thread and its messages go into the source's pod. If the inbox has no pod yet, its domain and inboxes join that pod too.
 - Message metadata is saved on the message and **merged into the thread**. Send `source_id`, `campaign_id` and `lead_email` on the first email, and later sends in that thread don't need to repeat them.

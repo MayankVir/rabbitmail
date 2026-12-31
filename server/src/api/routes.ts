@@ -36,6 +36,7 @@ import {
   listMessages,
   replyToMessage,
   searchMessages,
+  sendBatch,
   sendMessage,
   updateMessage,
   type ListQuery,
@@ -382,6 +383,7 @@ export function buildRouter(): Router {
     searchMessages(c.s, c.auth, c.params.inbox, { q: c.query.q ?? "", limit: qInt(c.query.limit, 20, 1, 100, "limit"), include_spam: qBool(c.query.include_spam) }),
   );
   r.post("/v0/inboxes/:inbox/messages/send", (c) => idem(c, () => sendMessage(c.s, c.auth, c.params.inbox, c.json)));
+  r.post("/v0/messages/send-batch", (c) => idem(c, () => sendBatch(c.s, c.auth, c.json)));
   r.get("/v0/inboxes/:inbox/messages/:msg", (c) => getMessage(c.s, c.auth, c.params.inbox, c.params.msg));
   r.patch("/v0/inboxes/:inbox/messages/:msg", (c) => updateMessage(c.s, c.auth, c.params.inbox, c.params.msg, c.json));
   r.get("/v0/inboxes/:inbox/messages/:msg/raw", (c) => getRawMessage(c.s, c.auth, c.params.inbox, c.params.msg));
