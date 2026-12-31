@@ -197,7 +197,8 @@ async function main() {
     );
     // Usage is stored per hour, so every 30 minutes is plenty.
     setInterval(() => runExclusive("snapshotUsage", () => snapshotUsage(s)).catch(() => undefined), 30 * 60_000);
-    // Old idempotency keys, dead letters, webhook delivery records and event payloads. See domain/retention.ts.
+    // Old idempotency keys and webhook delivery records, and the email content copied into old events.
+    // Nothing metrics or analytics read is deleted. See domain/retention.ts.
     const retention = () => runExclusive("retention", () => runRetention(s)).catch((e) => console.error("retention", e));
     setTimeout(retention, 5 * 60_000);
     setInterval(retention, 60 * 60_000);

@@ -211,10 +211,10 @@ export function verifySignature(secret: string, headers: Record<string, string>,
   return sigs.includes(expected);
 }
 
-/** Add body_url for message events whose body was too large to inline. */
+/** Add body_url for message events whose body was too large to inline, or was trimmed from an old event. */
 async function finalizePayload(s: Services, ev: EventRecord) {
   const p = ev.payload;
-  if (p?.message?.body_omitted && p.message.message_id) {
+  if ((p?.message?.body_omitted || p?.message?.body_trimmed) && p.message.message_id) {
     const m = await s.db.one<{ body_key: string | null }>("SELECT body_key FROM messages WHERE id = $1::uuid", [p.message.message_id]);
     if (m?.body_key) {
       return {
