@@ -1,7 +1,8 @@
 /**
  * Admission control for accepting sends, checked before a send does any database work:
- *  - The database is failing (lib/dbstats.ts dbPressure): refuse with 429 and Retry-After, since
- *    the message could not be saved anyway.
+ *  - The database is busy or failing (lib/dbstats.ts dbPressure): wait for it to recover, checking
+ *    every 200 ms, and refuse with 429 and Retry-After only if it has not within the wait. A burst
+ *    that briefly fills the connection pool is then absorbed instead of bounced back to the client.
  *  - One organization already has many sends being accepted at once: wait for a slot (up to
  *    RM_SEND_ADMISSION_WAIT_MS, then 429). Accepting is quick (it only saves and queues), so a burst
  *    is taken in at the pace the database can write, and one busy org cannot fill the whole
@@ -20,7 +21,7 @@ const MAX_WAIT_MS = Math.max(0, Number(process.env.RM_SEND_ADMISSION_WAIT_MS ?? 
 
 const inflight = new WeakMap<Services, Map<string, number>>();
 const waiting = new WeakMap<Services, Map<string, (() => void)[]>>();
-const stats = { busy_refused: 0, concurrency_refused: 0, in_progress: 0, waited: 0, waiting: 0 };
+const stats = { busy_refused: 0, busy_waited: 0, concurrency_refused: 0, in_progress: 0, waited: 0, waiting: 0 };
 
 function waitersFor(s: Services, orgId: string) {
   let m = waiting.get(s);
@@ -42,7 +43,15 @@ function countsFor(s: Services) {
  * when the send has been accepted or has failed.
  */
 export async function admitSend(s: Services, orgId: string, limit = PER_ORG, maxWaitMs = MAX_WAIT_MS): Promise<() => void> {
-  const busy = dbPressure();
+  const deadline = Date.now() + maxWaitMs;
+  let busy = dbPressure();
+  if (busy) {
+    stats.busy_waited++;
+    while (busy && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, Math.min(200, Math.max(1, deadline - Date.now()))));
+      busy = dbPressure();
+    }
+  }
   if (busy) {
     stats.busy_refused++;
     throw new ApiError(429, "server_busy", "The service is under heavy load; this message was not accepted", "Retry after the number of seconds in the Retry-After header.", {
@@ -61,7 +70,7 @@ export async function admitSend(s: Services, orgId: string, limit = PER_ORG, max
         const i = q.indexOf(wake);
         if (i >= 0) q.splice(i, 1);
         resolve(false);
-      }, maxWaitMs);
+      }, Math.max(0, deadline - Date.now()));
       q.push(wake);
     });
     stats.waiting--;

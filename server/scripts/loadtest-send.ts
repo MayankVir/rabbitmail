@@ -59,7 +59,7 @@ async function sendOne(i: number) {
       signal: AbortSignal.timeout(timeoutMs),
     });
     const body: any = await r.json().catch(() => ({}));
-    results.push({ ms: performance.now() - t0, status: r.status, code: r.ok ? undefined : body?.code, id: body?.message_id });
+    results.push({ ms: performance.now() - t0, status: r.status, code: r.ok ? undefined : [body?.code, body?.reason].filter(Boolean).join(":"), id: body?.message_id });
   } catch (e: any) {
     results.push({ ms: performance.now() - t0, status: 0, code: e?.name === "TimeoutError" ? "client_timeout" : "network_error" });
   }
